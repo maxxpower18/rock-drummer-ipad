@@ -1,0 +1,100 @@
+name: Build Rock Drummer (iPad AUv3 + Windows VST3)
+
+on:
+  push:
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ipad-auv3:
+    name: Build iPad AUv3 (.ipa)
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Run C++ engine tests (macOS host)
+        run: |
+          cmake -B build-tests -DRD_BUILD_PLUGIN=OFF -DRD_BUILD_TESTS=ON
+          cmake --build build-tests --config Release --parallel
+          ctest --test-dir build-tests --output-on-failure
+
+      - name: Configure iOS Xcode project
+        run: |
+          cmake -B build-ios -G Xcode \
+            -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DRD_BUILD_TESTS=OFF \
+            -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO \
+            -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_REQUIRED=NO \
+            -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGN_IDENTITY="" \
+            -DCMAKE_XCODE_ATTRIBUTE_DEVELOPMENT_TEAM="" \
+            -DCMAKE_XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY="1,2"
+
+      - name: Build unsigned iPad AUv3 + Standalone container
+        run: |
+          cmake --build build-ios --config Release --target RockDrummer_Standalone -- \
+            -sdk iphoneos \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM=""
+
+      - name: Package unsigned .ipa and verify embedded AUv3
+        run: |
+          set -euo pipefail
+          APP_PATH=$(find build-ios -type d -name "Rock Drummer.app" | head -n 1)
+          echo "Found app bundle: $APP_PATH"
+          test -n "$APP_PATH"
+
+          if ! find "$APP_PATH/PlugIns" -maxdepth 1 -type d -name "*.appex" 2>/dev/null | grep -q .; then
+            APPEX_PATH=$(find build-ios -type d -name "*.appex" | head -n 1 || true)
+            echo "Embedding AUv3 extension manually from: $APPEX_PATH"
+            test -n "$APPEX_PATH"
+            mkdir -p "$APP_PATH/PlugIns"
+            cp -R "$APPEX_PATH" "$APP_PATH/PlugIns/"
+          fi
+
+          echo "Embedded PlugIns:"
+          ls -la "$APP_PATH/PlugIns"
+
+          mkdir -p dist/Payload
+          cp -R "$APP_PATH" dist/Payload/
+          (cd dist && zip -r -y Rock-Drummer-iPad-AUv3.ipa Payload)
+          ls -lh dist/Rock-Drummer-iPad-AUv3.ipa
+
+      - name: Upload iPad IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Rock-Drummer-iPad-AUv3
+          path: dist/Rock-Drummer-iPad-AUv3.ipa
+          if-no-files-found: error
+
+  windows-vst3:
+    name: Build Windows VST3
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -B build -A x64 -DRD_BUILD_TESTS=ON
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Run engine tests
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: Upload plugin
+        uses: actions/upload-artifact@v4
+        with:
+          name: Rock-Drummer-VST3-Windows
+          path: build/RockDrummer_artefacts/Release/VST3/
+          if-no-files-found: error

@@ -63,9 +63,20 @@ jobs:
           echo "Embedded PlugIns:"
           ls -la "$APP_PATH/PlugIns"
 
+          # Keep app-only plist keys out of the AUv3 extension and ad-hoc sign inside-out
+          # so both binaries have valid Mach-O LC_CODE_SIGNATURE + CodeResources before sideload re-signing.
+          for appex in "$APP_PATH/PlugIns/"*.appex; do
+            /usr/libexec/PlistBuddy -c "Delete :UIFileSharingEnabled" "$appex/Info.plist" 2>/dev/null || true
+            /usr/libexec/PlistBuddy -c "Delete :LSSupportsOpeningDocumentsInPlace" "$appex/Info.plist" 2>/dev/null || true
+            codesign --force --sign - --timestamp=none "$appex"
+          done
+          codesign --force --sign - --timestamp=none "$APP_PATH"
+          codesign --verify --deep --strict --verbose=2 "$APP_PATH"
+
           mkdir -p dist/Payload
           cp -R "$APP_PATH" dist/Payload/
-          (cd dist && zip -r -y Rock-Drummer-iPad-AUv3.ipa Payload)
+          # Store .plist files uncompressed (-n .plist) to avoid Sideloadly Info.plist hash bugs
+          (cd dist && zip -r -y -n .plist Rock-Drummer-iPad-AUv3.ipa Payload)
           ls -lh dist/Rock-Drummer-iPad-AUv3.ipa
 
       - name: Upload iPad IPA

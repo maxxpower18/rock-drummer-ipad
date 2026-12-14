@@ -364,11 +364,13 @@ void Engine::fireEnding()
         return;
 
     const auto& p = parts[(size_t) ending.part];
-    const float vel = 0.5f + 0.5f * p.dynamics;
+    const float dyn = std::clamp (p.dynamics, 0.0f, 1.0f);
+    const float crashVel = 0.56f + 0.39f * std::pow (dyn, 0.80f);
+    const float kickVel  = 0.62f + 0.36f * std::pow (dyn, 0.75f);
     if ((p.pieces & PieceCymbals) != 0)
-        emitNote (ending.sample, Crash, vel);
+        emitNote (ending.sample, Crash, crashVel);
     if ((p.pieces & PieceKick) != 0)
-        emitNote (ending.sample, Kick, vel);
+        emitNote (ending.sample, Kick, kickVel);
 }
 
 void Engine::flushAllNotes (int sample)

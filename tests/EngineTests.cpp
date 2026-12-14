@@ -310,6 +310,55 @@ static void testKitPieces()
     CHECK (toMidiVelocity (0.5f, 1, 127) == 64, "velocity middle");
 }
 
+static void testHumanDynamics()
+{
+    PartSettings p; // Straight Rock / Mason / Basic Rock
+    p.complexity = 0.6f;
+    p.humanize = 0.0f;
+    p.fillEvery = FillEvery::Off;
+    p.crashOnStart = false;
+
+    auto avgVoice = [] (const std::vector<Hit>& hits, int voice, float minVel = 0.0f)
+    {
+        float sum = 0.0f;
+        int n = 0;
+        for (const auto& h : hits)
+            if (h.voice == voice && h.velocity >= minVel)
+            {
+                sum += h.velocity;
+                ++n;
+            }
+        return n > 0 ? sum / (float) n : 0.0f;
+    };
+
+    p.dynamics = 0.30f;
+    auto softBar = bar (p, 1);
+    p.dynamics = 0.85f;
+    auto loudBar = bar (p, 1);
+    p.dynamics = 1.00f;
+    auto slamBar = bar (p, 1);
+
+    const float kickSoft = avgVoice (softBar, Kick);
+    const float kickLoud = avgVoice (loudBar, Kick);
+    const float kickSlam = avgVoice (slamBar, Kick);
+    const float snareLoud = avgVoice (loudBar, Snare, 0.5f);
+    const float snareSlam = avgVoice (slamBar, Snare, 0.5f);
+    const float hatLoud = avgVoice (loudBar, HatClosed);
+
+    CHECK (kickLoud > kickSoft + 0.15f, "kick responds strongly to dynamics");
+    CHECK (kickSlam > kickLoud, "dynamics past 85% still pushes kick harder");
+    CHECK (snareSlam >= snareLoud, "dynamics past 85% keeps pushing snare");
+    CHECK (kickLoud >= 0.85f, "kick is punchy at 85% dynamics");
+    CHECK (snareLoud >= 0.90f, "snare backbeat is punchy at 85% dynamics");
+    CHECK (snareLoud > hatLoud + 0.20f, "snare sits clearly above closed hats");
+    CHECK (kickLoud > hatLoud + 0.15f, "kick sits clearly above closed hats");
+
+    // Ghost notes stay genuinely quiet even at 100% dynamics
+    for (const auto& h : slamBar)
+        if (h.voice == Snare && ! (std::abs (h.beat - 1.0) < 0.05 || std::abs (h.beat - 3.0) < 0.05))
+            CHECK (h.velocity < 0.42f, "snare ghost notes stay quiet");
+}
+
 static void testFillsAndCrashes()
 {
     PartSettings p;
@@ -515,6 +564,7 @@ int main (int argc, char** argv)
     testGrooveBasics();
     testFillsAndCrashes();
     testKitPieces();
+    testHumanDynamics();
     testVariationsAndDrummers();
     testEngine();
 

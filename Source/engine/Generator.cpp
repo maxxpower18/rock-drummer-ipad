@@ -29,6 +29,21 @@ constexpr float kSoftVel = 0.55f;
 
 float clamp01 (float v) { return std::min (1.0f, std::max (0.0f, v)); }
 
+// Gentle soft-ceiling above 0.92 so slamming hits still breathe between ~117 and 127
+// instead of brickwalling into identical flat 127s.
+float softCeiling (float v)
+{
+    if (v <= 0.92f)
+        return v;
+    const float excess = v - 0.92f;
+    return 0.92f + 0.08f * (excess / (excess + 0.08f));
+}
+
+bool isHandDrum (int voice)
+{
+    return voice == Snare || voice == TomHigh || voice == TomMid || voice == TomFloor;
+}
+
 bool near (double a, double b) { return std::abs (a - b) < 1.0e-6; }
 
 char laneAt (const std::string& lane, int bars, int templateBar, int step)
@@ -522,7 +537,10 @@ void generateBar (const BarRequest& r, std::vector<Hit>& out)
     const PatternTemplate& pt = getPattern (p.style, p.drummer, p.pattern);
     const double barLen = r.barLength > 0.0 ? r.barLength : 4.0;
     const float complexity = clamp01 (p.complexity);
-    const float dynamics = clamp01 (p.dynamics + d.dynamicsBias);
+    const float userDyn = clamp01 (p.dynamics);
+    // Keep headroom above 85% so drummers with positive dynamicsBias don't flatline early
+    const float dynamics = clamp01 (userDyn + d.dynamicsBias * (1.0f - 0.65f * userDyn));
+    const float push = clamp01 ((dynamics - 0.75f) / 0.25f); // extra rock slam above 75%
 
     const uint64_t base = hashCombine (p.seed, (uint64_t) (p.style * 10007 + p.pattern * 101 + p.drummer));
     Rng phrase (hashCombine (base, (uint64_t) (r.barInPart % 4) + 1));      // repeats every 4 bars
@@ -833,7 +851,6 @@ void generateBar (const BarRequest& r, std::vector<Hit>& out)
     }
 
     // ---------------------------------------------------------------- finalize
-    const float dynScale = 0.5f + 0.5f * dynamics;
     const float humanize = clamp01 (p.humanize);
     const double jitterSd = humanize * 0.012 * (1.6 - d.tightness);
     const double swingAmount = d.swing * 0.08 * (0.4 + humanize);
@@ -848,18 +865,162 @@ void generateBar (const BarRequest& r, std::vector<Hit>& out)
     }
     removeWhere (raws, [pieces] (const Raw& x) { return (pieces & pieceForVoice (x.voice)) == 0; });
 
-    out.reserve (raws.size());
-    for (const auto& x : raws)
-    {
-        float v;
-        if (x.kind == kGhost)
-            v = x.base * (0.75f + 0.25f * dynamics);
-        else if (x.kind == kGrace)
-            v = x.base * dynScale;
-        else
-            v = (0.78f + (x.base - 0.78f) * (0.5f + d.accent)) * dynScale;
+    // Sort by musical grid position before computing human dynamics so consecutive fast-hit
+    // phrasing (kick doubles, hand alternation in fills/rolls) is accurate.
+    std::stable_sort (raws.begin(), raws.end(), [] (const Raw& a, const Raw& b) { return a.pos < b.pos; });
 
-        v += hum.gauss() * humanize * 0.06f;
+    // Per-kit-piece human dynamic curves (kick & snare sit on top with authority; hats/cymbals leave headroom)
+    const float kickDyn  = 0.46f + 0.56f * std::pow (dynamics, 0.70f) + 0.06f * push;
+    const float snareDyn = 0.44f + 0.58f * std::pow (dynamics, 0.72f) + 0.06f * push;
+    const float crossDyn = 0.36f + 0.48f * std::pow (dynamics, 0.85f);
+    const float hatDyn   = 0.34f + 0.48f * std::pow (dynamics, 0.85f);
+    const float openDyn  = 0.40f + 0.48f * std::pow (dynamics, 0.85f);
+    const float rideDyn  = 0.36f + 0.46f * std::pow (dynamics, 0.85f);
+    const float bellDyn  = 0.44f + 0.46f * std::pow (dynamics, 0.85f);
+    const float crashTimeDyn = 0.42f + 0.46f * std::pow (dynamics, 0.85f);
+    const float crashHitDyn  = 0.52f + 0.44f * std::pow (dynamics, 0.78f) + 0.03f * push;
+    const float tomTimeDyn   = 0.42f + 0.50f * std::pow (dynamics, 0.80f);
+    const float fillDyn      = 0.46f + 0.54f * std::pow (dynamics, 0.75f) + 0.05f * push;
+
+    // Subtle phrase-level breathing (bar 1 of a 4-bar phrase lands slightly heavier)
+    const float phraseBoost = (r.barInPart % 4 == 0) ? 0.015f : ((r.barInPart % 4 == 3) ? 0.01f : 0.0f);
+
+    double lastHandPos = -10.0;
+    int handParity = 0; // 0 = strong hand (R), 1 = weak hand (L)
+
+    out.reserve (raws.size());
+    for (size_t idx = 0; idx < raws.size(); ++idx)
+    {
+        const auto& x = raws[idx];
+        const bool onBeat = near (x.pos, std::round (x.pos));
+        float v = 0.75f;
+        float velJitterScale = 0.052f;
+
+        if (x.kind == kGhost)
+        {
+            // Ghost notes stay genuinely tucked underneath the backbeat at every dynamic level
+            v = x.base * (0.72f + 0.42f * dynamics);
+            velJitterScale = 0.055f;
+        }
+        else if (x.kind == kGrace)
+        {
+            v = x.base * fillDyn;
+            velJitterScale = 0.05f;
+        }
+        else if (x.kind == kCrash)
+        {
+            v = crashHitDyn * (0.94f + 0.06f * x.base) + phraseBoost;
+            velJitterScale = 0.042f;
+        }
+        else if (x.kind == kFill)
+        {
+            const float rel = 0.84f + (x.base - 0.78f) * (0.55f + 0.45f * d.accent);
+            v = fillDyn * rel + phraseBoost;
+
+            // Natural R/L alternating hand feel on consecutive fast snare/tom hits
+            if (isHandDrum (x.voice))
+            {
+                if (x.pos - lastHandPos <= 0.27 && x.pos - lastHandPos > 0.01)
+                    handParity ^= 1;
+                else
+                    handParity = 0;
+                lastHandPos = x.pos;
+                v += (handParity == 0) ? 0.022f : -0.042f;
+            }
+            velJitterScale = 0.045f;
+        }
+        else if (x.kind == kGroove && x.voice == Kick)
+        {
+            // Keep secondary/extra kicks weighty so rock grooves stay punchy (not weak)
+            const float rel = 0.89f + (x.base - 0.78f) * (0.36f + 0.16f * d.accent) + 0.04f * push;
+            v = kickDyn * rel + phraseBoost;
+
+            // Beat 1 downbeat anchor
+            if (x.pos < 0.05)
+                v += 0.025f;
+
+            // Human heel-toe / slide contour on fast 16th kick doubles
+            if (! onBeat)
+            {
+                bool leadsIntoKick = false;
+                bool followsKick = false;
+                for (size_t j = idx + 1; j < raws.size() && raws[j].pos - x.pos <= 0.27; ++j)
+                    if (raws[j].voice == Kick && raws[j].pos - x.pos > 0.01)
+                        leadsIntoKick = true;
+                for (size_t j = idx; j-- > 0 && x.pos - raws[j].pos <= 0.27;)
+                    if (raws[j].voice == Kick && x.pos - raws[j].pos > 0.01)
+                        followsKick = true;
+
+                if (leadsIntoKick)
+                    v *= 0.88f; // lighter pickup stroke into the landing beat
+                else if (followsKick)
+                    v *= 0.91f; // slight rebound drop on trailing double
+            }
+            velJitterScale = 0.036f; // pro drummers have consistent kick weight
+        }
+        else if (x.kind == kGroove && x.voice == Snare)
+        {
+            const bool accentHit = x.base >= 0.95f;
+            const float rel = accentHit ? 1.0f : (0.87f + 0.07f * push);
+            v = snareDyn * rel + phraseBoost;
+
+            // Subtle human backbeat lean: beat 4 pushes slightly harder into the next bar
+            if (accentHit && near (x.pos, 3.0))
+                v += 0.022f;
+
+            // Rapid snare blasts/pickups get subtle R/L hand variation
+            if (! accentHit)
+            {
+                if (x.pos - lastHandPos <= 0.27 && x.pos - lastHandPos > 0.01)
+                    handParity ^= 1;
+                else
+                    handParity = 0;
+                lastHandPos = x.pos;
+                v += (handParity == 0) ? 0.018f : -0.032f;
+            }
+            velJitterScale = 0.036f; // tight, cracking rock backbeat
+        }
+        else if (x.kind == kGroove && x.voice == CrossStick)
+        {
+            const float rel = 0.86f + (x.base - 0.78f) * (0.45f + 0.35f * d.accent);
+            v = crossDyn * rel;
+            velJitterScale = 0.045f;
+        }
+        else
+        {
+            // Time lane: strong Moeller accent shaping and lower ceiling than kick/snare
+            float voiceDyn = hatDyn;
+            switch (x.voice)
+            {
+                case HatOpen:  voiceDyn = openDyn; break;
+                case HatPedal: voiceDyn = 0.28f + 0.30f * dynamics; break;
+                case Ride:     voiceDyn = rideDyn; break;
+                case RideBell: voiceDyn = bellDyn; break;
+                case Crash:
+                case Crash2:   voiceDyn = crashTimeDyn; break;
+                case TomHigh:
+                case TomMid:
+                case TomFloor: voiceDyn = tomTimeDyn; break;
+                default:       voiceDyn = hatDyn; break;
+            }
+
+            if (x.voice == HatPedal)
+            {
+                v = voiceDyn;
+            }
+            else
+            {
+                const float rel = 0.74f + (x.base - 0.78f) * (0.72f + 0.62f * d.accent);
+                v = voiceDyn * std::max (0.32f, rel);
+                // Slight natural wrist lift on hats/ride when landing with the snare backbeat
+                if ((x.voice == HatClosed || x.voice == Ride) && isBackbeat (raws, x.pos))
+                    v += 0.025f;
+            }
+            velJitterScale = 0.052f;
+        }
+
+        v = softCeiling (v);
+        v += hum.gauss() * humanize * velJitterScale;
         v = std::min (1.0f, std::max (0.03f, v));
 
         double t = x.pos;

@@ -3,6 +3,9 @@
 #include "KitPresets.h"
 #include "engine/Library.h"
 
+#include <atomic>
+#include <cmath>
+
 // ---------------------------------------------------------------------------
 // Look and feel
 
@@ -74,6 +77,7 @@ public:
 
             auto& s = sliders[(size_t) v];
             s.setSliderStyle (juce::Slider::IncDecButtons);
+            s.setViewportIgnoreDragFlag (true);
             s.setTextBoxStyle (juce::Slider::TextBoxLeft, false, 100, 24);
             s.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
             s.setRange (0, 127, 1);
@@ -145,6 +149,7 @@ public:
             pair->label.setText (isMin ? "Softest" : "Hardest", juce::dontSendNotification);
             addAndMakeVisible (pair->label);
             pair->slider.setSliderStyle (juce::Slider::LinearHorizontal);
+            pair->slider.setViewportIgnoreDragFlag (true);
             pair->slider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 44, 22);
             pair->slider.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
             pair->slider.setRange (1, 127, 1);
@@ -194,24 +199,28 @@ public:
 
     void resized() override
     {
-        card = getLocalBounds().withSizeKeepingCentre (820, 560);
+        const int cardW = juce::jmin (820, juce::jmax (520, getWidth() - 24));
+        const int cardH = juce::jmin (560, juce::jmax (380, getHeight() - 24));
+        card = getLocalBounds().withSizeKeepingCentre (cardW, cardH);
         auto r = card.reduced (20);
         r.removeFromTop (40);
 
         auto bottom = r.removeFromBottom (32);
         doneButton.setBounds (bottom.removeFromRight (110));
 
-        auto left = r.removeFromLeft (440);
+        const int leftW = juce::jmin (440, r.getWidth() * 56 / 100);
+        auto left = r.removeFromLeft (leftW);
+        const int rowH = juce::jmax (22, juce::jmin (32, left.getHeight() / rd::NumVoices));
         for (int v = 0; v < rd::NumVoices; ++v)
         {
-            auto row = left.removeFromTop (32).reduced (0, 2);
-            labels[(size_t) v].setBounds (row.removeFromLeft (130));
+            auto row = left.removeFromTop (rowH).reduced (0, 2);
+            labels[(size_t) v].setBounds (row.removeFromLeft (juce::jmin (130, leftW / 3)));
             playButtons[(size_t) v].setBounds (row.removeFromRight (40));
             row.removeFromRight (8);
             sliders[(size_t) v].setBounds (row);
         }
 
-        r.removeFromLeft (30);
+        r.removeFromLeft (juce::jmin (30, r.getWidth() / 12));
         presetLabel.setBounds (r.removeFromTop (26));
         presetBox.setBounds (r.removeFromTop (30));
         r.removeFromTop (6);
@@ -494,7 +503,16 @@ RockDrummerEditor::RockDrummerEditor (RockDrummerProcessor& p)
     setLookAndFeel (&laf);
 
     canvas.onPaint = [this] (juce::Graphics& g) { paintCanvas (g); };
+#if JUCE_IOS
+    viewportContent.addAndMakeVisible (canvas);
+    viewport.setViewedComponent (&viewportContent, false);
+    viewport.setScrollBarsShown (true, true, true, true);
+    viewport.setScrollOnDragMode (juce::Viewport::ScrollOnDragMode::nonHover);
+    viewport.onScroll = [this] { syncIosDragOverlay (true); };
+    addAndMakeVisible (viewport);
+#else
     addAndMakeVisible (canvas);
+#endif
 
     // ---- Header
     auditionButton.onClick = [this] { processor.setAudition (auditionButton.getToggleState()); };
@@ -619,6 +637,7 @@ RockDrummerEditor::RockDrummerEditor (RockDrummerProcessor& p)
     setupKnob (fillComplexityKnob, "Complexity", [this] (float v) { current.fillComplexity = v; commit(); });
 
     lengthSlider.setSliderStyle (juce::Slider::IncDecButtons);
+    lengthSlider.setViewportIgnoreDragFlag (true);
     lengthSlider.setTextBoxStyle (juce::Slider::TextBoxLeft, false, 70, 24);
     lengthSlider.setRange (1, 64, 1);
     lengthSlider.setTextValueSuffix (" bars");
@@ -654,6 +673,7 @@ RockDrummerEditor::RockDrummerEditor (RockDrummerProcessor& p)
         canvas.addAndMakeVisible (b);
     }
 
+    dragButton.setViewportIgnoreDragFlag (true);
     dragButton.setTooltip ("Drag onto your Drums track to get this Part as an editable MIDI clip "
                            "(Part length in bars). Click or tap to save the file instead.");
     dragButton.createFile = [this] { return renderSelectedPartToTempMidi(); };
@@ -756,18 +776,33 @@ RockDrummerEditor::~RockDrummerEditor()
     stopTimer();
 #if JUCE_IOS
     midiDragOverlay.reset();
+    viewport.setViewedComponent (nullptr, false);
 #endif
     setLookAndFeel (nullptr);
 }
 
 juce::File RockDrummerEditor::renderSelectedPartToTempMidi() const
 {
+    static std::atomic<uint32_t> exportSeq { 0 };
+
     auto name = juce::File::createLegalFileName (processor.getPartName (selected).trim());
     if (name.isEmpty())
         name = "Part " + juce::String (selected + 1);
-    auto file = juce::File::getSpecialLocation (juce::File::tempDirectory)
-                    .getChildFile ("Rock Drummer")
-                    .getChildFile (name + ".mid");
+
+    const auto root = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                          .getChildFile ("Rock Drummer")
+                          .getChildFile ("Exports");
+    root.createDirectory();
+
+    // Prune stale temp export folders (> 60s old) so repeated drags never pile up or race in-flight drops
+    const auto now = juce::Time::getCurrentTime();
+    for (const auto& dir : root.findChildFiles (juce::File::findDirectories, false))
+        if ((now - dir.getLastModificationTime()).inSeconds() > 60.0)
+            dir.deleteRecursively();
+
+    const auto batchDir = root.getChildFile (juce::String (++exportSeq));
+    batchDir.createDirectory();
+    auto file = batchDir.getChildFile (name + ".mid");
     processor.exportPartToMidi (selected, file);
     return file;
 }
@@ -797,6 +832,7 @@ void RockDrummerEditor::exportSelectedPartMidi()
 void RockDrummerEditor::setupKnob (Knob& k, const juce::String& name, std::function<void (float)> onChange)
 {
     k.slider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
+    k.slider.setViewportIgnoreDragFlag (true);
     k.slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 60, 20);
     k.slider.setRange (0, 100, 1);
     k.slider.setTextValueSuffix ("%");
@@ -940,7 +976,10 @@ void RockDrummerEditor::timerCallback()
     {
         lastGeneration = processor.getStateGeneration();
         auditionButton.setToggleState (processor.getAudition(), juce::dontSendNotification);
-        selectPart (processor.getSelectedPart());
+        selected = processor.getSelectedPart();
+        current = processor.getPart (selected);
+        loadPartIntoControls();
+        refreshPartButtons();
         updateKitButton();
     }
 
@@ -963,9 +1002,24 @@ void RockDrummerEditor::timerCallback()
                                playingPart >= 0 ? RockDrummerLookAndFeel::playing : RockDrummerLookAndFeel::textDim);
     }
 
+    syncIosDragOverlay (false);
+}
+
+void RockDrummerEditor::syncIosDragOverlay (bool force)
+{
 #if JUCE_IOS
-    if (midiDragOverlay != nullptr)
-        midiDragOverlay->updateBoundsAndVisibility (kitPanel == nullptr);
+    if (midiDragOverlay == nullptr)
+        return;
+
+    const bool modalOpen = juce::ModalComponentManager::getInstance()->getNumModalComponents() > 0;
+    const bool overlayAllowed = (kitPanel == nullptr) && ! modalOpen;
+    if (force || ! midiDragOverlay->isAttached() || overlayAllowed != lastOverlayAllowed)
+    {
+        lastOverlayAllowed = overlayAllowed;
+        midiDragOverlay->updateBoundsAndVisibility (overlayAllowed);
+    }
+#else
+    (void) force;
 #endif
 }
 
@@ -983,23 +1037,17 @@ void RockDrummerEditor::showKitMap()
                 safe->closeKitMap();
         });
     });
-    canvas.addAndMakeVisible (*kitPanel);
-    kitPanel->setBounds (canvas.getLocalBounds());
+    addAndMakeVisible (*kitPanel);
+    kitPanel->setBounds (getLocalBounds());
     kitPanel->toFront (true);
-#if JUCE_IOS
-    if (midiDragOverlay != nullptr)
-        midiDragOverlay->updateBoundsAndVisibility (false);
-#endif
+    syncIosDragOverlay (true);
 }
 
 void RockDrummerEditor::closeKitMap()
 {
     kitPanel.reset();
     updateKitButton();
-#if JUCE_IOS
-    if (midiDragOverlay != nullptr)
-        midiDragOverlay->updateBoundsAndVisibility (true);
-#endif
+    syncIosDragOverlay (true);
 }
 
 void RockDrummerEditor::updateKitButton()
@@ -1059,31 +1107,39 @@ void RockDrummerEditor::resized()
     {
         const float sx = (float) w / (float) kDesignWidth;
         const float sy = (float) h / (float) kDesignHeight;
-        const float scale = juce::jmin (sx, sy);
-        const float dx = ((float) w - (float) kDesignWidth * scale) * 0.5f;
-        const float dy = ((float) h - (float) kDesignHeight * scale) * 0.5f;
-        canvas.setTransform (juce::AffineTransform::scale (scale).translated (dx, dy));
-    }
+        const float fitScale = juce::jmin (sx, sy);
 
 #if JUCE_IOS
-    if (midiDragOverlay != nullptr)
-        midiDragOverlay->updateBoundsAndVisibility (kitPanel == nullptr);
+        viewport.setBounds (getLocalBounds());
+        const float scale = juce::jmax (fitScale, kMinIosScale);
+        const int scaledW = (int) std::ceil ((float) kDesignWidth * scale);
+        const int scaledH = (int) std::ceil ((float) kDesignHeight * scale);
+        const int contentW = juce::jmax (w, scaledW);
+        const int contentH = juce::jmax (h, scaledH);
+        viewportContent.setSize (contentW, contentH);
+        const float dx = (float) (contentW - scaledW) * 0.5f;
+        const float dy = (float) (contentH - scaledH) * 0.5f;
+        canvas.setTransform (juce::AffineTransform::scale (scale).translated (dx, dy));
+#else
+        const float dx = ((float) w - (float) kDesignWidth * fitScale) * 0.5f;
+        const float dy = ((float) h - (float) kDesignHeight * fitScale) * 0.5f;
+        canvas.setTransform (juce::AffineTransform::scale (fitScale).translated (dx, dy));
 #endif
+    }
+
+    if (kitPanel != nullptr)
+        kitPanel->setBounds (getLocalBounds());
+
+    syncIosDragOverlay (true);
 }
 
 void RockDrummerEditor::parentHierarchyChanged()
 {
-#if JUCE_IOS
-    if (midiDragOverlay != nullptr)
-        midiDragOverlay->updateBoundsAndVisibility (kitPanel == nullptr);
-#endif
+    syncIosDragOverlay (true);
 }
 
 void RockDrummerEditor::layoutCanvas()
 {
-    if (kitPanel != nullptr)
-        kitPanel->setBounds (canvas.getLocalBounds());
-
     auto r = canvas.getLocalBounds().reduced (12);
 
     // Header

@@ -1,6 +1,9 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "MidiExport.h"
+#include "engine/Library.h"
+
+#include <cmath>
 
 namespace
 {
@@ -18,64 +21,89 @@ RockDrummerProcessor::RockDrummerProcessor()
 #endif
       )
 {
+    // Pre-warm static pattern library on the message thread (never lazily in processBlock)
+    (void) rd::library();
+
+    addParameter (dynamicsParam = new juce::AudioParameterFloat (
+        juce::ParameterID { "dynamics", 1 }, "Dynamics",
+        juce::NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.5f));
+    addParameter (complexityParam = new juce::AudioParameterFloat (
+        juce::ParameterID { "complexity", 1 }, "Complexity",
+        juce::NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.35f));
+    addParameter (humanizeParam = new juce::AudioParameterFloat (
+        juce::ParameterID { "humanize", 1 }, "Humanize",
+        juce::NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.35f));
+    addParameter (fillIntensityParam = new juce::AudioParameterFloat (
+        juce::ParameterID { "fillIntensity", 1 }, "Fill Intensity",
+        juce::NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.5f));
+    addParameter (auditionParam = new juce::AudioParameterBool (
+        juce::ParameterID { "audition", 1 }, "Audition", false));
+
     setDefaults();
 }
 
 void RockDrummerProcessor::setDefaults()
 {
-    const juce::SpinLock::ScopedLockType sl (lock);
-
-    noteMap = rd::defaultNoteMap();
-    for (int i = 0; i < rd::kNumParts; ++i)
+    rd::PartSettings selPart;
+    bool aud = false;
     {
-        parts[(size_t) i] = rd::PartSettings();
-        names[(size_t) i] = "Part " + juce::String (i + 1);
+        const juce::SpinLock::ScopedLockType sl (lock);
+
+        noteMap = rd::defaultNoteMap();
+        for (int i = 0; i < rd::kNumParts; ++i)
+        {
+            parts[(size_t) i] = rd::PartSettings();
+            names[(size_t) i] = "Part " + juce::String (i + 1);
+        }
+
+        // Sensible starting points for a typical song
+        auto& intro = parts[0];
+        names[0] = "Intro";
+        intro.dynamics = 0.6f;
+
+        auto& verse = parts[1];
+        names[1] = "Verse";
+        verse.dynamics = 0.5f;
+        verse.complexity = 0.35f;
+
+        auto& pre = parts[2];
+        names[2] = "Pre-Chorus";
+        pre.dynamics = 0.65f;
+        pre.complexity = 0.5f;
+        pre.timeMode = rd::TimeMode::HatClosed16;
+        pre.fillEvery = rd::FillEvery::PartEnd;
+        pre.lengthBars = 4;
+        pre.fillStart = rd::FillStart::Beat3;
+        pre.fillIntensity = 0.7f;
+
+        auto& chorus = parts[3];
+        names[3] = "Chorus";
+        chorus.dynamics = 0.85f;
+        chorus.complexity = 0.45f;
+        chorus.timeMode = rd::TimeMode::HatOpen8;
+        chorus.fillIntensity = 0.6f;
+
+        auto& bridge = parts[4];
+        names[4] = "Bridge";
+        bridge.feel = rd::Feel::Half;
+        bridge.dynamics = 0.6f;
+        bridge.timeMode = rd::TimeMode::Ride8;
+
+        auto& outro = parts[5];
+        names[5] = "Outro";
+        outro.dynamics = 0.8f;
+        outro.timeMode = rd::TimeMode::CrashQuarters;
+
+        audition = false;
+        selectedPart = 1;
+        kitName = {};
+        velMin = 1;
+        velMax = 127;
+        selPart = parts[(size_t) selectedPart];
+        aud = audition;
+        bumpVersion();
     }
-
-    // Sensible starting points for a typical song
-    auto& intro = parts[0];
-    names[0] = "Intro";
-    intro.dynamics = 0.6f;
-
-    auto& verse = parts[1];
-    names[1] = "Verse";
-    verse.dynamics = 0.5f;
-    verse.complexity = 0.35f;
-
-    auto& pre = parts[2];
-    names[2] = "Pre-Chorus";
-    pre.dynamics = 0.65f;
-    pre.complexity = 0.5f;
-    pre.timeMode = rd::TimeMode::HatClosed16;
-    pre.fillEvery = rd::FillEvery::PartEnd;
-    pre.lengthBars = 4;
-    pre.fillStart = rd::FillStart::Beat3;
-    pre.fillIntensity = 0.7f;
-
-    auto& chorus = parts[3];
-    names[3] = "Chorus";
-    chorus.dynamics = 0.85f;
-    chorus.complexity = 0.45f;
-    chorus.timeMode = rd::TimeMode::HatOpen8;
-    chorus.fillIntensity = 0.6f;
-
-    auto& bridge = parts[4];
-    names[4] = "Bridge";
-    bridge.feel = rd::Feel::Half;
-    bridge.dynamics = 0.6f;
-    bridge.timeMode = rd::TimeMode::Ride8;
-
-    auto& outro = parts[5];
-    names[5] = "Outro";
-    outro.dynamics = 0.8f;
-    outro.timeMode = rd::TimeMode::CrashQuarters;
-
-    audition = false;
-    selectedPart = 1;
-    kitName = {};
-    velMin = 1;
-    velMax = 127;
-    bumpVersion();
+    syncHostParametersFromPart (selPart, aud);
 }
 
 void RockDrummerProcessor::bumpVersion()
@@ -83,6 +111,74 @@ void RockDrummerProcessor::bumpVersion()
     ++version;
     if (version == 0)
         version = 1;
+}
+
+void RockDrummerProcessor::markDirty()
+{
+    updateHostDisplay (ChangeDetails().withNonParameterStateChanged (true));
+}
+
+void RockDrummerProcessor::syncHostParametersFromPart (const rd::PartSettings& part, bool aud)
+{
+    auto setFloat = [] (juce::AudioParameterFloat* p, std::atomic<float>& cache, float value)
+    {
+        if (p == nullptr)
+            return;
+        const float clamped = juce::jlimit (0.0f, 1.0f, value);
+        cache.store (clamped, std::memory_order_relaxed);
+        if (std::abs (p->get() - clamped) > 0.001f)
+            p->setValueNotifyingHost (p->convertTo0to1 (clamped));
+    };
+
+    setFloat (dynamicsParam, lastParamDyn, part.dynamics);
+    setFloat (complexityParam, lastParamComp, part.complexity);
+    setFloat (humanizeParam, lastParamHum, part.humanize);
+    setFloat (fillIntensityParam, lastParamFill, part.fillIntensity);
+
+    if (auditionParam != nullptr)
+    {
+        lastParamAud.store (aud, std::memory_order_relaxed);
+        if (auditionParam->get() != aud)
+            auditionParam->setValueNotifyingHost (aud ? 1.0f : 0.0f);
+    }
+}
+
+void RockDrummerProcessor::applyHostParameterAutomation()
+{
+    if (dynamicsParam == nullptr)
+        return;
+
+    const float pDyn = dynamicsParam->get();
+    const float pComp = complexityParam->get();
+    const float pHum = humanizeParam->get();
+    const float pFill = fillIntensityParam->get();
+    const bool pAud = auditionParam->get();
+
+    const bool dynChanged = std::abs (pDyn - lastParamDyn.load (std::memory_order_relaxed)) > 0.001f;
+    const bool compChanged = std::abs (pComp - lastParamComp.load (std::memory_order_relaxed)) > 0.001f;
+    const bool humChanged = std::abs (pHum - lastParamHum.load (std::memory_order_relaxed)) > 0.001f;
+    const bool fillChanged = std::abs (pFill - lastParamFill.load (std::memory_order_relaxed)) > 0.001f;
+    const bool audChanged = pAud != lastParamAud.load (std::memory_order_relaxed);
+
+    if (! (dynChanged || compChanged || humChanged || fillChanged || audChanged))
+        return;
+
+    const juce::SpinLock::ScopedTryLockType tl (lock);
+    if (! tl.isLocked())
+        return;
+
+    const int playing = engine.getPlayingPart();
+    const int targetPart = (playing >= 0 && playing < rd::kNumParts) ? playing : selectedPart;
+    auto& part = parts[(size_t) juce::jlimit (0, rd::kNumParts - 1, targetPart)];
+
+    if (dynChanged)  { part.dynamics = pDyn;       lastParamDyn.store (pDyn, std::memory_order_relaxed); }
+    if (compChanged) { part.complexity = pComp;    lastParamComp.store (pComp, std::memory_order_relaxed); }
+    if (humChanged)  { part.humanize = pHum;       lastParamHum.store (pHum, std::memory_order_relaxed); }
+    if (fillChanged) { part.fillIntensity = pFill; lastParamFill.store (pFill, std::memory_order_relaxed); }
+    if (audChanged)  { audition = pAud;            lastParamAud.store (pAud, std::memory_order_relaxed); }
+
+    bumpVersion();
+    ++stateGeneration;
 }
 
 // ---------------------------------------------------------------------------
@@ -115,6 +211,8 @@ void RockDrummerProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     juce::ScopedNoDenormals noDenormals;
     buffer.clear(); // this plugin makes no sound by itself
 
+    applyHostParameterAutomation();
+
     {
         const juce::SpinLock::ScopedTryLockType tl (lock);
         if (tl.isLocked() && version != engineVersion)
@@ -133,9 +231,9 @@ void RockDrummerProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     {
         const auto msg = meta.getMessage();
         if (msg.isNoteOn())
-            inEvents.push_back ({ meta.samplePosition, msg.getNoteNumber(), (int) msg.getVelocity(), true });
+            inEvents.push_back ({ meta.samplePosition, msg.getNoteNumber(), (int) msg.getVelocity(), true, msg.getChannel() });
         else if (msg.isNoteOff())
-            inEvents.push_back ({ meta.samplePosition, msg.getNoteNumber(), 0, false });
+            inEvents.push_back ({ meta.samplePosition, msg.getNoteNumber(), 0, false, msg.getChannel() });
         else
             passThrough.addEvent (msg, meta.samplePosition); // CCs, pitch bend etc.
     }
@@ -156,6 +254,8 @@ void RockDrummerProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
             {
                 host.timeSigNumerator = sig->numerator;
                 host.timeSigDenominator = sig->denominator;
+                lastTimeSigNum.store (juce::jmax (1, sig->numerator), std::memory_order_relaxed);
+                lastTimeSigDen.store (juce::jmax (1, sig->denominator), std::memory_order_relaxed);
             }
             if (auto barStart = pos->getPpqPositionOfLastBarStart())
             {
@@ -173,9 +273,10 @@ void RockDrummerProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     midi.swapWith (passThrough);
     for (const auto& e : outEvents)
     {
+        const int ch = (e.channel >= 1 && e.channel <= 16) ? e.channel : kOutputChannel;
         const auto msg = e.velocity > 0
-                             ? juce::MidiMessage::noteOn (kOutputChannel, e.note, (juce::uint8) e.velocity)
-                             : juce::MidiMessage::noteOff (kOutputChannel, e.note);
+                             ? juce::MidiMessage::noteOn (ch, e.note, (juce::uint8) e.velocity)
+                             : juce::MidiMessage::noteOff (ch, e.note);
         midi.addEvent (msg, e.sample);
     }
 
@@ -220,9 +321,19 @@ rd::PartSettings RockDrummerProcessor::getPart (int index) const
 
 void RockDrummerProcessor::setPart (int index, const rd::PartSettings& settings)
 {
-    const juce::SpinLock::ScopedLockType sl (lock);
-    parts[(size_t) juce::jlimit (0, rd::kNumParts - 1, index)] = settings;
-    bumpVersion();
+    bool isSelected = false;
+    bool aud = false;
+    {
+        const juce::SpinLock::ScopedLockType sl (lock);
+        const int idx = juce::jlimit (0, rd::kNumParts - 1, index);
+        parts[(size_t) idx] = settings;
+        isSelected = (idx == selectedPart);
+        aud = audition;
+        bumpVersion();
+    }
+    if (isSelected)
+        syncHostParametersFromPart (settings, aud);
+    markDirty();
 }
 
 juce::String RockDrummerProcessor::getPartName (int index) const
@@ -233,8 +344,11 @@ juce::String RockDrummerProcessor::getPartName (int index) const
 
 void RockDrummerProcessor::setPartName (int index, const juce::String& name)
 {
-    const juce::SpinLock::ScopedLockType sl (lock);
-    names[(size_t) juce::jlimit (0, rd::kNumParts - 1, index)] = name;
+    {
+        const juce::SpinLock::ScopedLockType sl (lock);
+        names[(size_t) juce::jlimit (0, rd::kNumParts - 1, index)] = name;
+    }
+    markDirty();
 }
 
 rd::NoteMap RockDrummerProcessor::getNoteMap() const
@@ -245,9 +359,12 @@ rd::NoteMap RockDrummerProcessor::getNoteMap() const
 
 void RockDrummerProcessor::setNoteMap (const rd::NoteMap& map)
 {
-    const juce::SpinLock::ScopedLockType sl (lock);
-    noteMap = map;
-    bumpVersion();
+    {
+        const juce::SpinLock::ScopedLockType sl (lock);
+        noteMap = map;
+        bumpVersion();
+    }
+    markDirty();
 }
 
 bool RockDrummerProcessor::getAudition() const
@@ -258,9 +375,15 @@ bool RockDrummerProcessor::getAudition() const
 
 void RockDrummerProcessor::setAudition (bool enabled)
 {
-    const juce::SpinLock::ScopedLockType sl (lock);
-    audition = enabled;
-    bumpVersion();
+    rd::PartSettings selPart;
+    {
+        const juce::SpinLock::ScopedLockType sl (lock);
+        audition = enabled;
+        selPart = parts[(size_t) selectedPart];
+        bumpVersion();
+    }
+    syncHostParametersFromPart (selPart, enabled);
+    markDirty();
 }
 
 int RockDrummerProcessor::getSelectedPart() const
@@ -271,9 +394,17 @@ int RockDrummerProcessor::getSelectedPart() const
 
 void RockDrummerProcessor::setSelectedPart (int index)
 {
-    const juce::SpinLock::ScopedLockType sl (lock);
-    selectedPart = juce::jlimit (0, rd::kNumParts - 1, index);
-    bumpVersion();
+    rd::PartSettings selPart;
+    bool aud = false;
+    {
+        const juce::SpinLock::ScopedLockType sl (lock);
+        selectedPart = juce::jlimit (0, rd::kNumParts - 1, index);
+        selPart = parts[(size_t) selectedPart];
+        aud = audition;
+        bumpVersion();
+    }
+    syncHostParametersFromPart (selPart, aud);
+    markDirty();
 }
 
 void RockDrummerProcessor::getVelocityRange (int& minVelocity, int& maxVelocity) const
@@ -285,10 +416,13 @@ void RockDrummerProcessor::getVelocityRange (int& minVelocity, int& maxVelocity)
 
 void RockDrummerProcessor::setVelocityRange (int minVelocity, int maxVelocity)
 {
-    const juce::SpinLock::ScopedLockType sl (lock);
-    velMin = juce::jlimit (1, 127, minVelocity);
-    velMax = juce::jlimit (velMin, 127, maxVelocity);
-    bumpVersion();
+    {
+        const juce::SpinLock::ScopedLockType sl (lock);
+        velMin = juce::jlimit (1, 127, minVelocity);
+        velMax = juce::jlimit (velMin, 127, maxVelocity);
+        bumpVersion();
+    }
+    markDirty();
 }
 
 bool RockDrummerProcessor::exportPartToMidi (int partIndex, const juce::File& file) const
@@ -305,7 +439,9 @@ bool RockDrummerProcessor::exportPartToMidi (int partIndex, const juce::File& fi
         hi = velMax;
         name = names[(size_t) juce::jlimit (0, rd::kNumParts - 1, partIndex)];
     }
-    return MidiExport::writePart (file, "Rock Drummer - " + name, part, juce::jlimit (1, 64, part.lengthBars), map, lo, hi);
+    return MidiExport::writePart (file, "Rock Drummer - " + name, part, juce::jlimit (1, 64, part.lengthBars), map, lo, hi,
+                                  lastTimeSigNum.load (std::memory_order_relaxed),
+                                  lastTimeSigDen.load (std::memory_order_relaxed));
 }
 
 juce::String RockDrummerProcessor::getKitName() const
@@ -316,8 +452,11 @@ juce::String RockDrummerProcessor::getKitName() const
 
 void RockDrummerProcessor::setKitName (const juce::String& name)
 {
-    const juce::SpinLock::ScopedLockType sl (lock);
-    kitName = name;
+    {
+        const juce::SpinLock::ScopedLockType sl (lock);
+        kitName = name;
+    }
+    markDirty();
 }
 
 juce::String RockDrummerProcessor::noteName (int midiNote)
@@ -438,6 +577,7 @@ void RockDrummerProcessor::setStateInformation (const void* data, int sizeInByte
 
         bumpVersion();
     }
+    syncHostParametersFromPart (getPart (getSelectedPart()), getAudition());
     ++stateGeneration;
 }
 

@@ -86,8 +86,24 @@ public:
 private:
     void setDefaults();
     void bumpVersion(); // call with the lock held
+    void markDirty();
+    void syncHostParametersFromPart (const rd::PartSettings& part, bool aud);
+    void applyHostParameterAutomation();
 
     rd::Engine engine;
+
+    // Automatable live parameters (mirroring the active/selected Part)
+    juce::AudioParameterFloat* dynamicsParam = nullptr;
+    juce::AudioParameterFloat* complexityParam = nullptr;
+    juce::AudioParameterFloat* humanizeParam = nullptr;
+    juce::AudioParameterFloat* fillIntensityParam = nullptr;
+    juce::AudioParameterBool* auditionParam = nullptr;
+
+    std::atomic<float> lastParamDyn { 0.5f };
+    std::atomic<float> lastParamComp { 0.35f };
+    std::atomic<float> lastParamHum { 0.35f };
+    std::atomic<float> lastParamFill { 0.5f };
+    std::atomic<bool> lastParamAud { false };
 
     mutable juce::SpinLock lock;
     std::array<rd::PartSettings, rd::kNumParts> parts {};
@@ -104,6 +120,8 @@ private:
     juce::MidiBuffer passThrough;
 
     std::atomic<int> stateGeneration { 0 };
+    std::atomic<int> lastTimeSigNum { 4 };
+    std::atomic<int> lastTimeSigDen { 4 };
 
     juce::String kitName;
     int velMin = 1;

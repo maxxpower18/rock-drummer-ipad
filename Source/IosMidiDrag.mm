@@ -32,6 +32,25 @@
     return self;
 }
 
+- (void)touchesBegan:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event
+{
+    [super touchesBegan:touches withEvent:event];
+    self.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.14];
+    self.layer.cornerRadius = 4.0;
+}
+
+- (void)touchesEnded:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event
+{
+    [super touchesEnded:touches withEvent:event];
+    self.backgroundColor = [UIColor clearColor];
+}
+
+- (void)touchesCancelled:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event
+{
+    [super touchesCancelled:touches withEvent:event];
+    self.backgroundColor = [UIColor clearColor];
+}
+
 - (void)handleTap:(UITapGestureRecognizer*)recognizer
 {
     if (recognizer.state == UIGestureRecognizerStateEnded && self.onTapBlock != nil)
@@ -216,8 +235,9 @@ struct IosMidiDragOverlay::Impl
             return;
         }
 
-        const auto area = top->getLocalArea (button.getComponent(), button->getLocalBounds());
-        if (area.isEmpty())
+        const auto area = top->getLocalArea (button.getComponent(), button->getLocalBounds())
+                              .getIntersection (top->getLocalBounds());
+        if (area.getWidth() < 20 || area.getHeight() < 12)
         {
             if (! overlayView.hidden)
                 overlayView.hidden = YES;
@@ -255,6 +275,11 @@ void IosMidiDragOverlay::updateBoundsAndVisibility (bool visible)
 {
     if (impl != nullptr)
         impl->update (visible);
+}
+
+bool IosMidiDragOverlay::isAttached() const
+{
+    return impl != nullptr && impl->overlayView != nil;
 }
 
 #endif

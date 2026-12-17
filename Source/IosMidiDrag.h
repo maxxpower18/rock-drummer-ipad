@@ -18,6 +18,7 @@ public:
     ~IosMidiDragOverlay();
 
     void updateBoundsAndVisibility (bool visible);
+    bool isAttached() const;
 
 private:
     struct Impl;

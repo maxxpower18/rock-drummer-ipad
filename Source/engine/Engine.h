@@ -37,6 +37,7 @@ public:
         int note = 0;
         int velocity = 0;
         bool noteOn = false;
+        int channel = 0; // 1..16 (0 = default)
     };
 
     struct OutEvent
@@ -44,6 +45,7 @@ public:
         int sample = 0;
         int note = 0;
         int velocity = 0; // 0 = note off
+        int channel = 0;  // 0 = drum output channel, 1..16 = preserved pass-through channel
     };
 
     Engine();
@@ -119,6 +121,8 @@ private:
 
     int activePart = -1;        // from a clip note
     long long partStartBar = 0;
+    bool hasPendingDownbeat = false;
+    long long pendingDownbeatBar = 0;
 
     bool fillHeld = false;
     float heldFillIntensity = 0.6f;

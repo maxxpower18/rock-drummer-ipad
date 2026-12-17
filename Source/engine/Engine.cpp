@@ -24,6 +24,8 @@ void Engine::prepare (double newSampleRate)
 void Engine::reset()
 {
     activePart = -1;
+    hasPendingDownbeat = false;
+    pendingDownbeatBar = 0;
     fillHeld = false;
     for (auto& f : fills)
         f.valid = false;
@@ -90,16 +92,17 @@ void Engine::process (const HostInfo& h, int numSamples, std::vector<InEvent>& i
         {
             flushAllNotes (0);
             activePart = -1;
+            hasPendingDownbeat = false;
             fillHeld = false;
             for (auto& f : fills)
                 f.valid = false;
         }
         wasPlaying = false;
 
-        // Let other notes through so the kit can be played from this track
+        // Let other notes through (preserving their MIDI channel)
         for (const auto& e : in)
             if (! (e.note >= kFirstPartNote && e.note < kFirstPartNote + kNumParts) && e.note != kFillNote)
-                outEvents.push_back ({ e.sample, e.note, e.noteOn ? std::max (1, e.velocity) : 0 });
+                outEvents.push_back ({ e.sample, e.note, e.noteOn ? std::max (1, e.velocity) : 0, e.channel });
 
         uiPlayingPart.store (-1);
         uiFillHeld.store (false);
@@ -119,13 +122,26 @@ void Engine::process (const HostInfo& h, int numSamples, std::vector<InEvent>& i
     if (wasPlaying && std::abs (host.ppq - expectedPpq) > 0.01)
     {
         flushAllNotes (0);
+        hasPendingDownbeat = false;
         for (auto& f : fills)
             f.valid = false;
         fillHeld = false;
     }
 
-    // Forget clip fills that are behind us
+    // If transport just started (or jumped) microscopically past a bar line due to PPQ drift,
+    // allow beat-1 hits for that bar to fire at sample 0 instead of being dropped.
     const long long currentBar = barAt (host.ppq);
+    if (! wasPlaying || std::abs (host.ppq - expectedPpq) > 0.01)
+    {
+        const double barStart = barStartPpq (currentBar);
+        if (host.ppq > barStart && (host.ppq - barStart) < 0.005)
+        {
+            hasPendingDownbeat = true;
+            pendingDownbeatBar = currentBar;
+        }
+    }
+
+    // Forget clip fills that are behind us
     for (auto& f : fills)
         if (f.valid && f.bar < currentBar - 1)
             f.valid = false;
@@ -145,18 +161,19 @@ void Engine::process (const HostInfo& h, int numSamples, std::vector<InEvent>& i
         fireEnding();
     renderRange (cursor, numSamples);
 
-    // Note-offs that fall inside this block
-    for (auto it = pending.begin(); it != pending.end();)
+    // Note-offs that fall inside this block (O(1) swap-and-pop removal)
+    for (size_t i = 0; i < pending.size();)
     {
-        if (it->samplesLeft < numSamples)
+        if (pending[i].samplesLeft < numSamples)
         {
-            outEvents.push_back ({ (int) std::max (0LL, it->samplesLeft), it->note, 0 });
-            it = pending.erase (it);
+            outEvents.push_back ({ (int) std::max (0LL, pending[i].samplesLeft), pending[i].note, 0, 0 });
+            pending[i] = pending.back();
+            pending.pop_back();
         }
         else
         {
-            it->samplesLeft -= numSamples;
-            ++it;
+            pending[i].samplesLeft -= numSamples;
+            ++i;
         }
     }
 
@@ -184,13 +201,22 @@ void Engine::handleEvent (const InEvent& e)
             // Snap to the nearest bar line if the clip starts very close to one
             const double rel = (t - barOrigin) / barLength;
             const long long nearest = (long long) std::llround (rel);
-            partStartBar = std::abs (rel - (double) nearest) * barLength < 0.1 ? nearest : barAt (t);
+            const bool snappedToBarStart = std::abs (rel - (double) nearest) * barLength < 0.1;
+            partStartBar = snappedToBarStart ? nearest : barAt (t);
+            // If the clip note landed just slightly after the bar line (e.g. 1 sample late or PPQ drift),
+            // catch beat-1 hits at this sample instead of silently dropping the downbeat.
+            if (snappedToBarStart && t > barStartPpq (nearest) && (t - barStartPpq (nearest)) < 0.05)
+            {
+                hasPendingDownbeat = true;
+                pendingDownbeatBar = nearest;
+            }
         }
         else if (part == activePart)
         {
             if (parts[(size_t) part].endingHit)
                 pendingEnding = { true, e.sample, part };
             activePart = -1;
+            hasPendingDownbeat = false;
             fillHeld = false;
         }
         return;
@@ -232,8 +258,8 @@ void Engine::handleEvent (const InEvent& e)
         return;
     }
 
-    // Anything else passes straight through to the drum track
-    out->push_back ({ e.sample, e.note, e.noteOn ? std::max (1, e.velocity) : 0 });
+    // Anything else passes straight through to the drum track (preserving original channel)
+    out->push_back ({ e.sample, e.note, e.noteOn ? std::max (1, e.velocity) : 0, e.channel });
 }
 
 void Engine::renderRange (int s0, int s1)
@@ -276,14 +302,22 @@ void Engine::renderRange (int s0, int s1)
 
         const auto& hits = hitsForBar (part, b, partStart);
         const double barStart = barStartPpq (b);
+        const bool catchDownbeat = hasPendingDownbeat && b == pendingDownbeatBar;
         for (const auto& hit : hits)
         {
             const double at = barStart + hit.beat;
+            if (catchDownbeat && at < t0 && at >= barStart - 1.0e-6 && (t0 - at) < 0.05)
+            {
+                emitNote (s0, hit.voice, hit.velocity);
+                continue;
+            }
             if (at < t0 || at >= t1)
                 continue;
-            const int sample = std::clamp (s0 + (int) std::floor ((at - t0) / beatsPerSample), s0, s1 - 1);
+            const int sample = std::clamp (s0 + (int) std::llround ((at - t0) / beatsPerSample), s0, s1 - 1);
             emitNote (sample, hit.voice, hit.velocity);
         }
+        if (catchDownbeat)
+            hasPendingDownbeat = false;
     }
 }
 
@@ -336,18 +370,30 @@ void Engine::emitNote (int sample, int voice, float velocity)
     const int note = std::clamp (noteMap[(size_t) voice], 0, 127);
     const int vel = toMidiVelocity (velocity, velMin, velMax);
 
-    // Re-trigger: end the previous note on this pitch first
-    for (auto it = pending.begin(); it != pending.end(); ++it)
+    // Deduplicate simultaneous drum hits on the same MIDI note & sample (keep the louder hit)
+    for (size_t i = out->size(); i-- > 0;)
     {
-        if (it->note == note)
+        auto& prev = (*out)[i];
+        if (prev.sample == sample && prev.note == note && prev.channel == 0 && prev.velocity > 0)
         {
-            out->push_back ({ sample, note, 0 });
-            pending.erase (it);
+            prev.velocity = std::max (prev.velocity, vel);
+            return;
+        }
+    }
+
+    // Re-trigger: end the previous note on this pitch first (O(1) swap-and-pop)
+    for (size_t i = 0; i < pending.size(); ++i)
+    {
+        if (pending[i].note == note)
+        {
+            out->push_back ({ sample, note, 0, 0 });
+            pending[i] = pending.back();
+            pending.pop_back();
             break;
         }
     }
 
-    out->push_back ({ sample, note, vel });
+    out->push_back ({ sample, note, vel, 0 });
     pending.push_back ({ sample + noteLengthSamples, note });
 }
 
@@ -377,7 +423,7 @@ void Engine::flushAllNotes (int sample)
 {
     if (out != nullptr)
         for (const auto& p : pending)
-            out->push_back ({ sample, p.note, 0 });
+            out->push_back ({ sample, p.note, 0, 0 });
     pending.clear();
 }
 

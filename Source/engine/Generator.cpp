@@ -4,6 +4,7 @@
 #include "Rng.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace rd
@@ -19,6 +20,29 @@ struct Raw
     int voice;
     float base; // 0..1 before dynamics / accents / humanize
     Kind kind;
+};
+
+// Fixed-capacity stack buffer: zero real-time audio-thread heap allocations
+struct RawList
+{
+    static constexpr size_t kMax = 384;
+    std::array<Raw, kMax> items {};
+    size_t count = 0;
+
+    void clear() { count = 0; }
+    size_t size() const { return count; }
+    bool empty() const { return count == 0; }
+    Raw* begin() { return items.data(); }
+    Raw* end() { return items.data() + count; }
+    const Raw* begin() const { return items.data(); }
+    const Raw* end() const { return items.data() + count; }
+    Raw& operator[] (size_t i) { return items[i]; }
+    const Raw& operator[] (size_t i) const { return items[i]; }
+    void push_back (const Raw& r)
+    {
+        if (count < kMax)
+            items[count++] = r;
+    }
 };
 
 constexpr float kAccentVel = 1.0f;
@@ -54,7 +78,7 @@ char laneAt (const std::string& lane, int bars, int templateBar, int step)
     return idx < lane.size() ? lane[idx] : '.';
 }
 
-bool hasHit (const std::vector<Raw>& raws, double pos, int voice)
+bool hasHit (const RawList& raws, double pos, int voice)
 {
     for (const auto& r : raws)
         if (r.voice == voice && near (r.pos, pos))
@@ -62,7 +86,7 @@ bool hasHit (const std::vector<Raw>& raws, double pos, int voice)
     return false;
 }
 
-Raw* findHit (std::vector<Raw>& raws, double pos, int voice)
+Raw* findHit (RawList& raws, double pos, int voice)
 {
     for (auto& r : raws)
         if (r.voice == voice && near (r.pos, pos))
@@ -71,9 +95,10 @@ Raw* findHit (std::vector<Raw>& raws, double pos, int voice)
 }
 
 template <typename Pred>
-void removeWhere (std::vector<Raw>& raws, Pred pred)
+void removeWhere (RawList& raws, Pred pred)
 {
-    raws.erase (std::remove_if (raws.begin(), raws.end(), pred), raws.end());
+    auto* newEnd = std::remove_if (raws.begin(), raws.end(), pred);
+    raws.count = (size_t) (newEnd - raws.begin());
 }
 
 float lateFor (const Drummer& d, int voice)
@@ -92,7 +117,7 @@ float lateFor (const Drummer& d, int voice)
     }
 }
 
-bool isBackbeat (const std::vector<Raw>& raws, double pos)
+bool isBackbeat (const RawList& raws, double pos)
 {
     for (const auto& r : raws)
         if ((r.voice == Snare || r.voice == CrossStick) && r.kind == kGroove && near (r.pos, pos))
@@ -106,13 +131,14 @@ bool isBackbeat (const std::vector<Raw>& raws, double pos)
 // ---------------------------------------------------------------------------
 enum class VarOp { KickAdd, KickMove, KickDrop, OpenHat, GhostDrag, AccentShift, SnarePickup, BellAccents, Count };
 
-void applyVariation (std::vector<Raw>& raws, const PartSettings& p, const PatternTemplate& pt, int barInPart,
+void applyVariation (RawList& raws, const PartSettings& p, const PatternTemplate& pt, int barInPart,
                      double barLen, int timeVoiceMain)
 {
     if (p.seed <= 1)
         return;
 
     const bool steady = pt.steady;
+    const bool lockKickSnare = p.seqEnabled;
 
     // Does the groove have kicks off the beat (something to move or drop)?
     bool offbeatKicks = false;
@@ -150,6 +176,9 @@ void applyVariation (std::vector<Raw>& raws, const PartSettings& p, const Patter
         if (op == VarOp::AccentShift && ! hasTimeLane) continue;
         if (steady && (op == VarOp::KickAdd || op == VarOp::KickMove || op == VarOp::KickDrop || op == VarOp::GhostDrag))
             continue; // blasts and double bass stay intact
+        if (lockKickSnare && (op == VarOp::KickAdd || op == VarOp::KickMove || op == VarOp::KickDrop
+                              || op == VarOp::GhostDrag || op == VarOp::SnarePickup))
+            continue; // user's custom kick & snare sequencer stays locked
         ++applied;
 
         bool on = false;
@@ -289,7 +318,7 @@ FillShape pickShape (const Drummer& d, float intensity, float complexity, Rng& r
     return FillShape::TomsDown;
 }
 
-void addFillNote (std::vector<Raw>& raws, double t, int voice, float v, float complexity, double start,
+void addFillNote (RawList& raws, double t, int voice, float v, float complexity, double start,
                   const Drummer& d, float intensity, Rng& rng, bool allowKickUnder = true)
 {
     const bool onBeat = near (t, std::round (t));
@@ -303,7 +332,7 @@ void addFillNote (std::vector<Raw>& raws, double t, int voice, float v, float co
         raws.push_back ({ t, Kick, v * 0.9f, kFill });
 }
 
-void generateFill (std::vector<Raw>& raws, double start, double end, float intensity, float complexity,
+void generateFill (RawList& raws, double start, double end, float intensity, float complexity,
                    const Drummer& d, Rng& rng)
 {
     const double len = end - start;
@@ -547,14 +576,12 @@ void generateBar (const BarRequest& r, std::vector<Hit>& out)
     Rng barRng (hashCombine (base, (uint64_t) r.barInPart + 1000));          // differs every bar of the Part
     Rng hum (hashCombine (base, (uint64_t) (r.absoluteBar + 1000003)));      // humanize
 
-    // Re-used between calls so the audio thread doesn't allocate once warmed up
-    thread_local std::vector<Raw> raws;
-    raws.clear();
-    raws.reserve (256);
+    RawList raws;
 
     // ---------------------------------------------------------------- kick + snare
+    const int stepsInBar = std::max (1, (int) std::llround (barLen * 4.0));
     struct Src { int templateBar; int step; double pos; };
-    Src srcs[32];
+    Src srcs[64];
     int nSrc = 0;
     switch (p.feel)
     {
@@ -562,20 +589,29 @@ void generateBar (const BarRequest& r, std::vector<Hit>& out)
         {
             const int half = r.barInPart & 1;
             const int tbar = r.barInPart / 2;
-            for (int i = 0; i < 8; ++i)
-                srcs[nSrc++] = { tbar, half * 8 + i, i * 0.5 };
+            for (int i = 0; i * 0.5 < barLen - 1.0e-9 && nSrc < 64; ++i)
+            {
+                const int rawStep = half * 8 + i;
+                srcs[nSrc++] = { tbar + (rawStep / 16), rawStep % 16, i * 0.5 };
+            }
             break;
         }
         case Feel::Double:
-            for (int h = 0; h < 2; ++h)
-                for (int s = 0; s < 16; s += 2)
-                    srcs[nSrc++] = { r.barInPart * 2 + h, s, h * 2.0 + s * 0.125 };
+        {
+            // Keep all 16 steps at 32nd-note spacing so offbeat blasts, gallops, and ghosts stay intact
+            const int totalDouble = std::min (64, (int) std::ceil (barLen / 0.125 - 1.0e-9));
+            for (int idx = 0; idx < totalDouble; ++idx)
+                srcs[nSrc++] = { r.barInPart * 2 + (idx / 16), idx % 16, idx * 0.125 };
             break;
+        }
         case Feel::Normal:
         case Feel::Count:
-            for (int s = 0; s < 16; ++s)
-                srcs[nSrc++] = { r.barInPart, s, s * 0.25 };
+        {
+            const int totalNormal = std::min (64, stepsInBar);
+            for (int s = 0; s < totalNormal; ++s)
+                srcs[nSrc++] = { r.barInPart + (s / 16), s % 16, s * 0.25 };
             break;
+        }
     }
 
     const float kickExtraChance = clamp01 (complexity * 0.9f + d.busyKick * 0.4f - 0.1f);
@@ -628,15 +664,15 @@ void generateBar (const BarRequest& r, std::vector<Hit>& out)
         }
     }
 
-    // Drummer habit: 16th kick double into beat 3
-    if (! pt.steady && p.feel == Feel::Normal && hasHit (raws, 2.0, Kick) && ! hasHit (raws, 1.75, Kick)
+    // Drummer habit: 16th kick double into beat 3 (skip when user locked custom sequencer)
+    if (! p.seqEnabled && ! pt.steady && p.feel == Feel::Normal && hasHit (raws, 2.0, Kick) && ! hasHit (raws, 1.75, Kick)
         && phrase.chance (d.kickDoubles * (0.3f + complexity * 0.7f)))
         raws.push_back ({ 1.75, Kick, kExtraVel, kGroove });
 
     // Extra ghost notes at high complexity (normal feel only, on the e / a)
-    if (complexity > 0.55f && p.feel == Feel::Normal && ! pt.steady)
+    if (! p.seqEnabled && complexity > 0.55f && p.feel == Feel::Normal && ! pt.steady)
     {
-        for (int step = 1; step < 16; step += 2)
+        for (int step = 1; step < stepsInBar; step += 2)
         {
             const double pos = step * 0.25;
             if (pos >= barLen || hasHit (raws, pos, Snare) || hasHit (raws, pos, Kick))
@@ -683,9 +719,9 @@ void generateBar (const BarRequest& r, std::vector<Hit>& out)
 
         if (timeVoiceMain >= 0)
         {
-            for (int step = 0; step < 16; ++step)
+            for (int step = 0; step < stepsInBar; ++step)
             {
-                const char c = laneAt (pt.time, pt.bars, r.barInPart, step);
+                const char c = laneAt (pt.time, pt.bars, r.barInPart + (step / 16), step % 16);
                 const double pos = step * 0.25;
                 if (crashOnBeatsOnly && step % 4 != 0)
                     continue;
@@ -707,7 +743,8 @@ void generateBar (const BarRequest& r, std::vector<Hit>& out)
     }
     else
     {
-        for (int step = 0; step < 16; ++step)
+        const int liftStep = std::max (0, stepsInBar - 2);
+        for (int step = 0; step < stepsInBar; ++step)
         {
             const double pos = step * 0.25;
             const bool quarter = step % 4 == 0;
@@ -718,7 +755,7 @@ void generateBar (const BarRequest& r, std::vector<Hit>& out)
                 case TimeMode::HatClosed16:  addTime (pos, HatClosed, quarter ? kAccentVel : (eighth ? kNormalVel : kSoftVel)); break;
                 case TimeMode::HatQuarters:  if (quarter) addTime (pos, HatClosed, kAccentVel); break;
                 case TimeMode::HatOpen8:     if (eighth) addTime (pos, HatOpen, quarter ? kAccentVel : kNormalVel); break;
-                case TimeMode::HatLift8:     if (eighth) addTime (pos, step == 14 ? HatOpen : HatClosed, quarter ? kAccentVel : kNormalVel); break;
+                case TimeMode::HatLift8:     if (eighth) addTime (pos, step == liftStep ? HatOpen : HatClosed, quarter ? kAccentVel : kNormalVel); break;
                 case TimeMode::Ride8:        if (eighth) addTime (pos, Ride, quarter ? kAccentVel : kNormalVel); break;
                 case TimeMode::RideQuarters: if (quarter) addTime (pos, Ride, kAccentVel); break;
                 case TimeMode::CrashQuarters:if (quarter) addTime (pos, Crash, kAccentVel); break;
@@ -748,19 +785,19 @@ void generateBar (const BarRequest& r, std::vector<Hit>& out)
         // Drummer habit: fill in the 16ths on the hats
         if (! has16ths && phrase.chance (d.hat16 * (0.5f + complexity)))
         {
-            for (int step = 1; step < 16; step += 2)
+            for (int step = 1; step < stepsInBar; step += 2)
                 if (step * 0.25 < barLen && hasHit (raws, (step - 1) * 0.25, HatClosed))
                     raws.push_back ({ step * 0.25, HatClosed, kSoftVel * 0.85f, kTime });
         }
         // Hi-hat 16th ornaments at high complexity
         else if (complexity > 0.6f)
         {
-            for (int step = 3; step < 16; step += 4)
+            for (int step = 3; step < stepsInBar; step += 4)
                 if (step * 0.25 < barLen && ! hasHit (raws, step * 0.25, HatClosed) && phrase.chance ((complexity - 0.6f) * 0.5f))
                     raws.push_back ({ step * 0.25, HatClosed, kSoftVel * 0.8f, kTime });
         }
 
-        // Drummer habit: open the hat on the "and" of 4
+        // Drummer habit: open the hat on the "and" of the last beat
         if (phrase.chance (d.openHat * (0.4f + complexity * 0.6f)))
             if (auto* h = findHit (raws, barLen - 0.5, HatClosed))
             {
@@ -769,18 +806,17 @@ void generateBar (const BarRequest& r, std::vector<Hit>& out)
             }
     }
 
-    // Hi-hat foot on 2 and 4 when the hands are on ride / crash / toms
+    // Hi-hat foot on 2, 4, ... when the hands are on ride / crash / toms
     if (! timeIsHat && phrase.chance (d.hatFoot))
-        for (double pos : { 1.0, 3.0 })
-            if (pos < barLen)
-                raws.push_back ({ pos, HatPedal, kSoftVel, kTime });
+        for (double pos = 1.0; pos < barLen - 1.0e-9; pos += 2.0)
+            raws.push_back ({ pos, HatPedal, kSoftVel, kTime });
 
     // Template tom lane (tom grooves)
     if (! pt.toms.empty())
     {
-        for (int step = 0; step < 16 && step * 0.25 < barLen; ++step)
+        for (int step = 0; step < stepsInBar && step * 0.25 < barLen - 1.0e-9; ++step)
         {
-            const char c = pt.toms[(size_t) step];
+            const char c = pt.toms[(size_t) (step % (int) pt.toms.size())];
             int voice = -1;
             switch (c)
             {
@@ -1034,7 +1070,9 @@ void generateBar (const BarRequest& r, std::vector<Hit>& out)
             if (x.kind != kFill && near (sixteenth, std::round (sixteenth)) && ((long long) std::llround (sixteenth)) % 2 == 1)
                 t += swingAmount;
         }
-        t = std::min (barLen - 0.001, std::max (0.0, t));
+        if (t < 0.0)
+            t = (humanize > 0.0f) ? std::min (0.004, -t * 0.35) : 0.0;
+        t = std::min (barLen - 0.001, t);
 
         out.push_back ({ t, x.voice, v });
     }

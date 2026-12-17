@@ -66,6 +66,7 @@ public:
 private:
     static constexpr int kDesignWidth = 1080;
     static constexpr int kDesignHeight = 720;
+    static constexpr float kMinIosScale = 0.72f;
 
     struct Canvas : public juce::Component
     {
@@ -77,6 +78,18 @@ private:
         }
     };
 
+#if JUCE_IOS
+    struct ScrollViewport : public juce::Viewport
+    {
+        std::function<void()> onScroll;
+        void visibleAreaChanged (const juce::Rectangle<int>&) override
+        {
+            if (onScroll)
+                onScroll();
+        }
+    };
+#endif
+
     struct Knob
     {
         juce::Slider slider;
@@ -87,6 +100,7 @@ private:
     void layoutCanvas();
     juce::File renderSelectedPartToTempMidi() const;
     void exportSelectedPartMidi();
+    void syncIosDragOverlay (bool force = false);
     void timerCallback() override;
 
     void selectPart (int index);
@@ -106,6 +120,10 @@ private:
 
     RockDrummerProcessor& processor;
     RockDrummerLookAndFeel laf;
+#if JUCE_IOS
+    ScrollViewport viewport;
+    juce::Component viewportContent;
+#endif
     Canvas canvas;
 
     int selected = 1;
@@ -160,6 +178,7 @@ private:
     std::unique_ptr<juce::FileChooser> midiExportChooser;
 #if JUCE_IOS
     std::unique_ptr<IosMidiDragOverlay> midiDragOverlay;
+    bool lastOverlayAllowed = false;
 #endif
 
     // Section rectangles (for painting)

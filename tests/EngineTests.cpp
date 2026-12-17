@@ -557,6 +557,125 @@ static void testEngine()
     CHECK (au.size() > 50, "audition plays");
 }
 
+static void testDeepReviewFixes()
+{
+    // 1. Double-time keeps all 16th steps (Black Metal blast beat must NOT lose its snares)
+    {
+        PartSettings bm;
+        bm.style = 5;
+        bm.pattern = 0; // Blast Beat (snares on odd 16th steps)
+        bm.feel = Feel::Double;
+        bm.fillEvery = FillEvery::Off;
+        bm.crashOnStart = false;
+        auto hits = bar (bm, 1);
+        CHECK (countVoice (hits, Snare) == 16, "double-time blast beat keeps all 16 snares");
+        CHECK (countVoice (hits, Kick) == 16, "double-time blast beat keeps all 16 kicks");
+    }
+
+    // 2. "Use my kick & snare" sequencer stays strictly locked even at high complexity + Variation > 1
+    {
+        PartSettings seq;
+        seq.style = 0;
+        seq.drummer = 2; // Cole: high ghostiness + kickDoubles
+        seq.complexity = 1.0f;
+        seq.seed = 4;    // Variation 4
+        seq.fillEvery = FillEvery::Off;
+        seq.crashOnStart = false;
+        seq.seqEnabled = true;
+        seq.seqKick = 0x0101;  // beats 1 and 3 only
+        seq.seqSnare = 0x1010; // beats 2 and 4 only
+        for (int b = 0; b < 4; ++b)
+        {
+            auto hits = bar (seq, b);
+            CHECK (countVoice (hits, Kick) == 2, "sequencer kick stays locked under variations/complexity");
+            CHECK (countVoice (hits, Snare) == 2, "sequencer snare stays locked under variations/complexity");
+        }
+    }
+
+    // 3. Odd meters (> 4/4, e.g. 5/4) generate hits into beat 5 instead of silence
+    {
+        PartSettings odd;
+        odd.fillEvery = FillEvery::Off;
+        odd.crashOnStart = false;
+        odd.humanize = 0.0f;
+        auto hits = bar (odd, 1, nullptr, nullptr, 5.0);
+        CHECK (countVoice (hits, HatClosed, 4.0, 5.0) >= 2, "5/4 has hi-hats in beat 5");
+        CHECK (countVoice (hits, Kick, 4.0, 5.0) >= 1, "5/4 has kick in beat 5");
+    }
+
+    // 4. Beat-1 downbeat catch-up when a clip starts slightly after the bar line (e.g. 2 samples late)
+    {
+        Engine engine;
+        engine.prepare (48000.0);
+        std::array<PartSettings, kNumParts> parts {};
+        parts[0].crashOnStart = true;
+        parts[0].humanize = 0.0f;
+        engine.setParts (parts, 1);
+
+        Engine::HostInfo h;
+        h.playing = true;
+        h.bpm = 120.0;
+        h.ppq = 0.0;
+        h.hasBarStart = true;
+        h.barStartPpq = 0.0;
+
+        // Clip starts at sample 2 (2 samples past ppq 0.0)
+        std::vector<Engine::InEvent> in { { 2, kFirstPartNote, 100, true, 1 } };
+        std::vector<Engine::OutEvent> out;
+        engine.process (h, 512, in, out);
+
+        bool gotKick = false, gotCrash = false;
+        for (const auto& o : out)
+            if (o.velocity > 0 && o.sample <= 4)
+            {
+                if (o.note == 36) gotKick = true;
+                if (o.note == 49) gotCrash = true;
+            }
+        CHECK (gotKick && gotCrash, "late-by-2-samples clip start still catches beat-1 kick and crash");
+    }
+
+    // 5. Same-pitch deduplication + pass-through MIDI channel preservation
+    {
+        Engine engine;
+        engine.prepare (48000.0);
+        std::array<PartSettings, kNumParts> parts {};
+        parts[0].crashOnStart = true;
+        parts[0].humanize = 0.0f;
+        engine.setParts (parts, 1);
+
+        // Map Crash and Kick to the exact same MIDI note (36)
+        auto map = defaultNoteMap();
+        map[Crash] = 36;
+        engine.setNoteMap (map);
+
+        Engine::HostInfo h;
+        h.playing = true;
+        h.bpm = 120.0;
+        h.ppq = 0.0;
+        h.hasBarStart = true;
+        h.barStartPpq = 0.0;
+
+        std::vector<Engine::InEvent> in {
+            { 0, kFirstPartNote, 100, true, 1 },
+            { 50, 64, 95, true, 3 }, // pass-through note on MIDI channel 3
+        };
+        std::vector<Engine::OutEvent> out;
+        engine.process (h, 512, in, out);
+
+        int note36OnsAt0 = 0;
+        bool passThroughCh3 = false;
+        for (const auto& o : out)
+        {
+            if (o.note == 36 && o.sample == 0 && o.velocity > 0)
+                ++note36OnsAt0;
+            if (o.note == 64 && o.sample == 50 && o.velocity == 95 && o.channel == 3)
+                passThroughCh3 = true;
+        }
+        CHECK (note36OnsAt0 == 1, "simultaneous same-pitch drum hits are deduplicated");
+        CHECK (passThroughCh3, "pass-through notes preserve their original MIDI channel");
+    }
+}
+
 int main (int argc, char** argv)
 {
     testLibrary();
@@ -567,6 +686,7 @@ int main (int argc, char** argv)
     testHumanDynamics();
     testVariationsAndDrummers();
     testEngine();
+    testDeepReviewFixes();
 
     if (argc > 1 && std::strcmp (argv[1], "--print") == 0)
     {

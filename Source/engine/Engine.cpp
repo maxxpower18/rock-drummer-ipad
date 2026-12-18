@@ -411,7 +411,7 @@ void Engine::fireEnding()
 
     const auto& p = parts[(size_t) ending.part];
     const float dyn = std::clamp (p.dynamics, 0.0f, 1.0f);
-    const float crashVel = 0.56f + 0.39f * std::pow (dyn, 0.80f);
+    const float crashVel = 0.52f + 0.37f * std::pow (dyn, 0.80f); // resonant studio crash (~106-114 at high dyn)
     const float kickVel  = 0.62f + 0.36f * std::pow (dyn, 0.75f);
     if ((p.pieces & PieceCymbals) != 0)
         emitNote (ending.sample, Crash, crashVel);

@@ -93,10 +93,14 @@ std::vector<Style> buildLibrary()
                    d.crashHappy = 0.25f; d.toms = 0.5f; d.rolls = 0.5f; d.unison = 0.1f; d.kickInFills = 0.4f;
                },
                {
-                   P ("Steady Four",       "X...X...X...X...", BB, H8),
-                   P ("Back to Basics",    "X.......X.......", BB, H8),
-                   P ("Big Room Ride",     "X.....x.X.......", BB, "b.x.b.x.b.x.b.x.", TV::Ride),
-                   P ("Two-Bar Steady",    "X.......X.x.....X.......X.x...x.", BB + BB, H8 + H8),
+                   P ("Steady Four",            "X...X...X...X...", BB, H8),
+                   P ("Back to Basics",         "X.......X.......", BB, H8),
+                   P ("Big Room Ride",          "X.....x.X.......", BB, "b.x.b.x.b.x.b.x.", TV::Ride),
+                   P ("Two-Bar Steady",         "X.......X.x.....X.......X.x...x.", BB + BB, H8 + H8),
+                   P ("Arena Backbeat (2 bars)","X.......X.x.....X.......X.x..x..", BB + "....X.......X..o", H8 + "X.x.X.x.X.x.X.O."),
+                   P ("Classic Quarter Pocket", "X.....x.X.....x.", "....X..o....X..o", HQ),
+                   P ("Half-Time Stadium",      "X..x....x...x...", HT, H8, TV::Ride),
+                   P ("Pre-Chorus Tom Build",   "X...X...X...X...", "....X.......X.x.", "", TV::None, "f.f.f.f.F.f.F.F."),
                }),
             D ("Ruby", "Punchy and bright. Hits hard, opens the hats when it gets loud, loves tom fills.",
                [] (Drummer& d) {
@@ -106,10 +110,14 @@ std::vector<Style> buildLibrary()
                    d.kickInFills = 0.6f;
                },
                {
-                   P ("Tom Accent Groove", "X.....x.X.x.....", BB, H8, TV::HatClosed, "..............F."),
-                   P ("Four on the Floor", "X...X...X...X...", BB, "X.O.X.O.X.O.X.O."),
-                   P ("Accented 8ths",     "X.x...x.X.x.....", "....X.......X..x", H8),
-                   P ("Syncopated Hits",   "X..X..X.....X...", BB, "X..X..X.X.x.X.x."),
+                   P ("Tom Accent Groove",          "X.....x.X.x.....", BB, H8, TV::HatClosed, "..............F."),
+                   P ("Four on the Floor",          "X...X...X...X...", BB, "X.O.X.O.X.O.X.O."),
+                   P ("Accented 8ths",              "X.x...x.X.x.....", "....X.......X..x", H8),
+                   P ("Syncopated Hits",            "X..X..X.....X...", BB, "X..X..X.X.x.X.x."),
+                   P ("Chorus Open Drive (2 bars)", "X.x...+.X.x.....X.x...+.X..x..x.", BB + "....X.......X.x.", H8 + H8, TV::HatOpen),
+                   P ("Floor Tom Punch",            "X.....x.X.x.....", "....X.......X..o", "", TV::None, "F..f..f.F..h..m."),
+                   P ("High-Energy Ride Bell",      "X.x...x.X.x...x.", BB, "b.x.b.x.b.x.b.x.", TV::Ride),
+                   P ("Crash Accent Push (2 bars)", "X..x..X.X.......X..x..X.X..x..x.", BB + BB, HQ + HQ, TV::Crash),
                }),
             D ("Cole", "Busy and funky. Ghost notes, 16th hats, kick doubles, rides the cymbal when loud.",
                [] (Drummer& d) {
@@ -119,10 +127,14 @@ std::vector<Style> buildLibrary()
                    d.toms = 0.5f; d.rolls = 0.7f; d.triplets = 0.3f; d.kickInFills = 0.7f;
                },
                {
-                   P ("Ghosted Groove",    "X.....x.X..x..x.", "..o.X..o.o..X.o.", H16),
-                   P ("Linear Rock",       "X..x....x.x....x", "....X.o..o..X...", H8),
-                   P ("Busy Ride",         "X.x..x..X.x..x..", "....X..o....X..o", H8, TV::Ride),
-                   P ("Kick Doubles",      "Xx......Xx.x....", BB, H8),
+                   P ("Ghosted Groove",            "X.....x.X..x..x.", "..o.X..o.o..X.o.", H16),
+                   P ("Linear Rock",               "X..x....x.x....x", "....X.o..o..X...", H8),
+                   P ("Busy Ride",                 "X.x..x..X.x..x..", "....X..o....X..o", H8, TV::Ride),
+                   P ("Kick Doubles",              "Xx......Xx.x....", BB, H8),
+                   P ("Funk Rock Pocket (2 bars)", "X..x....x.x.....X..x...x..x..x..", "..o.X..o.o..X.o...o.X..o.o..X..o", H16 + H16),
+                   P ("Syncopated Bell Ride",      "X....x..X.x..x..", "..o.X..o....X.o.", "b.x.x.b.b.x.x.b.", TV::Ride),
+                   P ("Snare Ghost Shuffle",       "X.....x...x...x.", ".o.oX.o..o.oX.oo", H8),
+                   P ("Double-Kick Bounce (2 bars)","Xx....x.Xx......Xx....x.Xx.x..x.", "....X..o....X..o....X..o....X.o.", H8 + "X.x.X.x.X.x.X.O."),
                }),
         }));
 
@@ -147,10 +159,14 @@ std::vector<Style> buildLibrary()
                    d.toms = 1.0f; d.rolls = 0.3f; d.unison = 0.5f; d.kickRoll = 0.2f; d.kickInFills = 0.8f;
                },
                {
-                   P ("Swamp Stomp",       "X.....X.X.......", BB, H8, TV::HatOpen),
-                   P ("Floor Tom Thunder", "X.......X.x.....", BB, "", TV::None, "F.f.F.f.F.f.F.f."),
-                   P ("Lazy Half-Time",    "X.......x.......", HT, H8, TV::Ride),
-                   P ("Crash 8ths Wash",   "X.x...x.X.x...x.", BB, H8, TV::Crash),
+                   P ("Swamp Stomp",             "X.....X.X.......", BB, H8, TV::HatOpen),
+                   P ("Floor Tom Thunder",       "X.......X.x.....", BB, "", TV::None, "F.f.F.f.F.f.F.f."),
+                   P ("Lazy Half-Time",          "X.......x.......", HT, H8, TV::Ride),
+                   P ("Crash 8ths Wash",         "X.x...x.X.x...x.", BB, H8, TV::Crash),
+                   P ("Seattle Stomp (2 bars)",  "X.x.....X..x....X.x.....X..x..x.", "....X.......X..o....X.......X.x.", H8 + H8, TV::HatOpen),
+                   P ("Tribal Sludge",           "X..x....x...x...", HT, "", TV::None, "F.f.m.f.F.f.m.F."),
+                   P ("Heavy Crash Half-Time",   "X.....x...x...x.", HT, HQ, TV::Crash),
+                   P ("Dragging Ride (2 bars)",  "X.......X..x....X.....x.X..x..x.", "....X..o....X.......X..o....X..o", H8 + "X.x.X.x.X.x.b.x.", TV::Ride),
                }),
             D ("Nina", "Driving and washy. Straight 8th kicks, open hats, keeps it simple and hits hard.",
                [] (Drummer& d) {
@@ -160,10 +176,14 @@ std::vector<Style> buildLibrary()
                    d.toms = 0.6f; d.rolls = 0.5f; d.unison = 0.3f; d.kickInFills = 0.5f;
                },
                {
-                   P ("Driving Wash",      "X.x.X.x.X.x.X.x.", BB, H8, TV::HatOpen),
-                   P ("Punk Drive",        "X...X...X...X...", "..X...X...X...X.", H8, TV::HatOpen),
-                   P ("Simple Thump",      "X.......X.......", BB, H8, TV::HatOpen),
-                   P ("Tom Drive",         "X.x.....X.x.....", BB, "", TV::None, "..h...m...h...f."),
+                   P ("Driving Wash",            "X.x.X.x.X.x.X.x.", BB, H8, TV::HatOpen),
+                   P ("Punk Drive",              "X...X...X...X...", "..X...X...X...X.", H8, TV::HatOpen),
+                   P ("Simple Thump",            "X.......X.......", BB, H8, TV::HatOpen),
+                   P ("Tom Drive",               "X.x.....X.x.....", BB, "", TV::None, "..h...m...h...f."),
+                   P ("Garage Wash (2 bars)",    "X.x...x.X.x.....X.x...x.X...x.x.", BB + "....X.......X.x.", H8 + H8, TV::HatOpen),
+                   P ("Noise Rock Crash",        "X.x.X...X.x.X...", BB, HQ, TV::Crash),
+                   P ("Snare-Heavy Breakdown",   "X...X...X.x.X...", "....X..x....X.x.", H8, TV::HatOpen),
+                   P ("Four-Floor Build",        "X.......X.x.....", "....X.......X...", "", TV::None, "F.f.F.f.F.f.F.F."),
                }),
         }));
 
@@ -188,10 +208,14 @@ std::vector<Style> buildLibrary()
                    d.toms = 0.6f; d.rolls = 0.6f; d.unison = 0.2f; d.blast = 0.25f; d.kickInFills = 0.6f;
                },
                {
-                   P ("Crash Skank",       "X...X...X...X...", "..X...X...X...X.", HQ, TV::Crash),
-                   P ("Kick 8ths Push",    "X.x.X.x.X.x.X.x.", BB, H8),
-                   P ("Tight Verse",       "X.....x.X.....x.", BB, "x.x.x.x.x.x.x.x."),
-                   P ("Gallop Kick",       "X.xxX...X.xxX...", BB, H8),
+                   P ("Crash Skank",               "X...X...X...X...", "..X...X...X...X.", HQ, TV::Crash),
+                   P ("Kick 8ths Push",            "X.x.X.x.X.x.X.x.", BB, H8),
+                   P ("Tight Verse",               "X.....x.X.....x.", BB, "x.x.x.x.x.x.x.x."),
+                   P ("Gallop Kick",               "X.xxX...X.xxX...", BB, H8),
+                   P ("Skate Punk Drive (2 bars)", "X.x...x.X.x...x.X.x...x.X..x..x.", BB + "....X.......X.x.", H8 + H8, TV::HatOpen),
+                   P ("Double-Time Skank (2 bars)","X...X...X...X...X...X...X.x.X...", "..X...X...X...X...X...X...X..XX.", HQ + HQ, TV::Ride),
+                   P ("Chorus Crash Anthem",       "X.x...x.X.x.x...", BB, HQ, TV::Crash),
+                   P ("Pre-Chorus Gallop",         "X.xxX.x.X.xxX.x.", "....X.......X.x.", H8, TV::HatOpen),
                }),
             D ("Kai", "Busy and flashy. Snare drags, 16th hats, flams and long snare rolls.",
                [] (Drummer& d) {
@@ -200,10 +224,14 @@ std::vector<Style> buildLibrary()
                    d.toms = 0.5f; d.rolls = 1.0f; d.triplets = 0.4f; d.kickInFills = 0.7f;
                },
                {
-                   P ("Snare Drag Groove", "X.....x.X.x.....", "...oX..o...oX.o.", H8),
-                   P ("Ghosty 16ths",      "X..x..x...x.....", "..o.X.o..o..X.oo", H16),
-                   P ("Two-Step Roll",     "X.x...x.X.x...x.", "....X.......X.xx", H8),
-                   P ("Tom Verse",         "X.......X.x.....", BB, "", TV::None, "..h...h...m...f."),
+                   P ("Snare Drag Groove",        "X.....x.X.x.....", "...oX..o...oX.o.", H8),
+                   P ("Ghosty 16ths",             "X..x..x...x.....", "..o.X.o..o..X.oo", H16),
+                   P ("Two-Step Roll",            "X.x...x.X.x...x.", "....X.......X.xx", H8),
+                   P ("Tom Verse",                "X.......X.x.....", BB, "", TV::None, "..h...h...m...f."),
+                   P ("Pop-Punk Verse (2 bars)",  "X..x..x...x.....X..x..x.X..x..x.", "..o.X..o....X.oo..o.X..o....X.x.", H16 + H16),
+                   P ("Tom-Driven Verse (2 bars)","X.....x.X.......X.....x.X.x.....", BB + "....X.......X..o", "", TV::None, "h.m.f.h.h.m.f.F."),
+                   P ("Ride Bell Chorus",         "X.x...x.X..x..x.", "....X..o....X..o", "b.x.b.x.b.x.b.x.", TV::Ride),
+                   P ("Half-Time Pop Breakdown",  "X..x....x..x..x.", "........X..o..oo", H8, TV::HatOpen),
                }),
         }));
 
@@ -227,10 +255,14 @@ std::vector<Style> buildLibrary()
                    d.crashHappy = 0.45f; d.toms = 0.5f; d.rolls = 0.5f; d.triplets = 0.35f; d.kickInFills = 0.5f;
                },
                {
-                   P ("Off-Grid Kick",     "X..x..x...x..x..", BB, H16),
-                   P ("Ghost Pocket",      "X.....x...x..x..", "..o.X..o.o..X...", H8),
-                   P ("Disco Ride Bell",   "X...X...X...X...", BB, "x.b.x.b.x.b.x.b.", TV::Ride),
-                   P ("Broken Hats",       "X......x..x.....", BB, "X.xxX.x.X.xxX.x."),
+                   P ("Off-Grid Kick",            "X..x..x...x..x..", BB, H16),
+                   P ("Ghost Pocket",             "X.....x...x..x..", "..o.X..o.o..X...", H8),
+                   P ("Disco Ride Bell",          "X...X...X...X...", BB, "x.b.x.b.x.b.x.b.", TV::Ride),
+                   P ("Broken Hats",              "X......x..x.....", BB, "X.xxX.x.X.xxX.x."),
+                   P ("Indie Disco (2 bars)",     "X...X...X...X...X...X...X..xX...", "....X..o....X.......X..o....X..o", "X.O.X.O.X.O.X.O.X.O.X.O.X.O.X.O."),
+                   P ("Broken 16th Pocket",       "X..x....x...x...", "..o.X.o..o..X..o", "X.x.XoxoX.x.Xoxo"),
+                   P ("Cross-Stick Syncopation",  "X..x..x...x.....", "....c..o....c..o", H16),
+                   P ("Ride Syncopation (2 bars)","X.....x...x..x..X..x....x.x.....", "....X..o....X.......X..o....X.o.", "X.x.b.x.X.x.b.x.X.x.b.x.X.x.b.O.", TV::Ride),
                }),
             D ("Leo", "Big and dynamic. Huge accents, crash wash when loud, tom-heavy builds and unison hits.",
                [] (Drummer& d) {
@@ -240,10 +272,14 @@ std::vector<Style> buildLibrary()
                    d.kickRoll = 0.3f; d.kickInFills = 0.7f;
                },
                {
-                   P ("Tribal Toms",       "X.....X...X.....", BB, "", TV::None, "F..h..m.F..h..m."),
-                   P ("Big Accent",        "X.x.....X.x.....", BB, HQ, TV::Crash),
-                   P ("Anthem Floor",      "X...X...X...X...", BB, H8, TV::FloorTom),
-                   P ("Snare Build 8ths",  "X...X...X...X...", "x.x.x.x.x.x.x.x.", "", TV::None),
+                   P ("Tribal Toms",                   "X.....X...X.....", BB, "", TV::None, "F..h..m.F..h..m."),
+                   P ("Big Accent",                    "X.x.....X.x.....", BB, HQ, TV::Crash),
+                   P ("Anthem Floor",                  "X...X...X...X...", BB, H8, TV::FloorTom),
+                   P ("Snare Build 8ths",              "X...X...X...X...", "x.x.x.x.x.x.x.x.", "", TV::None),
+                   P ("Stadium Tom Anthem (2 bars)",   "X.x...X.X.......X.x...X.X.x.....", BB + "....X.......X.x.", "", TV::None, "F.f.m.f.F.f.h.F."),
+                   P ("Explosive Crash Chorus (2 bars)","X.x...+.X.x.....X.x...+.X..x..x.", BB + "....X.......X.x.", HQ + HQ, TV::Crash),
+                   P ("Half-Time Giant",               "X..x....X...x.x.", HT, HQ, TV::Crash),
+                   P ("Ride Bell Stomp",               "X...X...X.x.X...", BB, "b.x.b.x.b.x.b.x.", TV::Ride),
                }),
         }));
 
@@ -265,10 +301,14 @@ std::vector<Style> buildLibrary()
                    d.crashHappy = 0.5f; d.toms = 0.8f; d.rolls = 0.3f; d.triplets = 0.35f; d.kickInFills = 0.4f;
                },
                {
-                   P ("Slow Burn",         "X.........x.....", BB, "x.o.x.o.x.o.x.o."),
-                   P ("Ride Swell",        "X.......X.......", BB, "b.x.x.x.b.x.x.x.", TV::Ride),
-                   P ("Cross-Stick 16ths", "X.......+.x.....", "....c.......c...", H16),
-                   P ("Half-Time Big",     "X.........x...+.", HT, HQ, TV::Crash),
+                   P ("Slow Burn",               "X.........x.....", BB, "x.o.x.o.x.o.x.o."),
+                   P ("Ride Swell",              "X.......X.......", BB, "b.x.x.x.b.x.x.x.", TV::Ride),
+                   P ("Cross-Stick 16ths",       "X.......+.x.....", "....c.......c...", H16),
+                   P ("Half-Time Big",           "X.........x...+.", HT, HQ, TV::Crash),
+                   P ("Slow Chorus Swell (2 bars)","X.......X.x.....X.....x.X.x..x..", BB + "....X..o....X..o", H8 + "X.x.X.x.X.x.b.x.", TV::Ride),
+                   P ("Brushy Hat Pocket",       "X.......+.x.....", "....X..o....X...", "x.o.x.o.x.o.x.O."),
+                   P ("Ballad Tom Bridge",       "X.......X.x.....", HT, "", TV::None, "f.f.m.f.F.f.m.h."),
+                   P ("Big Outro Wash (2 bars)", "X.x.....X.x.....X.x...x.X.x..x..", BB + "....X.......X.x.", HQ + HQ, TV::Crash),
                }),
             D ("Holly", "Gentle touch. Plays softer, cross-stick and ghost notes, builds with snare rolls.",
                [] (Drummer& d) {
@@ -277,10 +317,14 @@ std::vector<Style> buildLibrary()
                    d.crashHappy = 0.35f; d.toms = 0.4f; d.rolls = 0.95f; d.kickInFills = 0.3f;
                },
                {
-                   P ("Soft Cross-Stick",  "X.......X.......", "....c..o....c..o", "x.o.x.o.x.o.x.o."),
-                   P ("Rolling Snare",     "X.......X.x.....", "....X......oX.oo", H8),
-                   P ("Ride Verse",        "X.....x.X.......", "....c.......c...", H8, TV::Ride),
-                   P ("Gentle 16ths",      "X.......X.+.....", BB, H16),
+                   P ("Soft Cross-Stick",        "X.......X.......", "....c..o....c..o", "x.o.x.o.x.o.x.o."),
+                   P ("Rolling Snare",           "X.......X.x.....", "....X......oX.oo", H8),
+                   P ("Ride Verse",              "X.....x.X.......", "....c.......c...", H8, TV::Ride),
+                   P ("Gentle 16ths",            "X.......X.+.....", BB, H16),
+                   P ("Whisper Verse (2 bars)",  "X.......X.......X.......+.x.....", "....c..o....c.......c..o....c..o", H16 + H16),
+                   P ("Open Hat Chorus Lift",    "X.......X.x.....", "....X..o....X..o", "X.x.X.x.X.x.X.O."),
+                   P ("Snare Pulse Build",       "X...X...X...X...", "x.o.X.o.x.o.X.oo", H8, TV::Ride),
+                   P ("Half-Time Ghost Ballad",  "X.........x..x..", "..o.....X..o..oo", H8),
                }),
         }));
 
@@ -309,8 +353,11 @@ std::vector<Style> buildLibrary()
                    S ("Hi-Hat Blast",        BLK, BLS, "X.x.x.x.x.x.x.x."),
                    S ("Melodic Double Bass", K16, BB, H8, TV::Ride),
                    P ("Cold Half-Time",      "X.x.......x.....", HT, H8, TV::Ride),
-                   S ("Blast / Skank (2 bars)", BLK + "X...X...X...X...", BLS + "..X...X...X...X.",
+                   S ("Blast / Skank (2 bars)",    BLK + "X...X...X...X...", BLS + "..X...X...X...X.",
                       "X.x.x.x.x.x.x.x.X...X...X...X...", TV::Ride),
+                   P ("Raw D-Beat Assault (2 bars)","X..x..x.X..x..x.X..x..x.X.x.x.x.", BB + "....X.......X.x.", H8 + HQ, TV::Crash),
+                   S ("Skeletal Blast (ride)",     BLK, BLS, "X.x.X.x.X.x.X.x.", TV::Ride),
+                   P ("Frostbitten Doom",          "X.......x...x...", HT, HQ, TV::Crash),
                }),
             D ("Mira", "Modern (atmospheric / melodic). Very tight, ride-bell accents, rolling double bass, "
                        "tom runs with kicks under them.",
@@ -326,7 +373,10 @@ std::vector<Style> buildLibrary()
                    S ("Bomb Blast",            K16, "x.x.x.x.x.x.x.x.", "X.x.X.x.X.x.X.x.", TV::Crash),
                    S ("Tom Trance",            K16, BB, "", TV::None, "..h...m...h...f."),
                    S ("Half-Time Epic",        "X.x.x.x.x.x.x.x.", HT, HQ, TV::Crash),
-                   P ("Skank Bell",            "X...X...X...X...", "..X...X...X...X.", "b.x.b.x.b.x.b.x.", TV::Ride),
+                   P ("Skank Bell",                 "X...X...X...X...", "..X...X...X...X.", "b.x.b.x.b.x.b.x.", TV::Ride),
+                   S ("Atmospheric Blast (2 bars)", BLK + K16, BLS + BB, "b.x.b.x.b.x.b.x.b...b...b...b...", TV::Ride),
+                   S ("Gallop Bell Chorus",         "X.xxX.xxX.xxX.xx", BB, "b.x.b.x.b.x.b.x.", TV::Ride),
+                   S ("Melodic Tom Breakdown",      K16, HT, "", TV::None, "h...m...f...F.f."),
                }),
         }));
 

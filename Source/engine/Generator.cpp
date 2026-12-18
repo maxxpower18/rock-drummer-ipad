@@ -375,17 +375,18 @@ void generateFill (RawList& raws, double start, double end, float intensity, flo
         return;
     }
 
-    // ---- Unison hits: kick + crash on the beats, snare + floor tom on the "ands"
+    // ---- Unison hits: kick + alternating Crash 1/2 on the beats, snare + floor tom on the "ands"
     if (shape == FillShape::Unison)
     {
         const double t0 = std::ceil (start * 2.0 - 1.0e-6) / 2.0;
+        int crashToggle = 0;
         for (double t = t0; t < end - 1.0e-6; t += 0.5)
         {
             const bool onBeat = near (t, std::round (t));
             const float v = 0.8f + 0.2f * intensity;
             if (onBeat)
             {
-                raws.push_back ({ t, Crash, v, kFill });
+                raws.push_back ({ t, (crashToggle++ & 1) == 0 ? Crash : Crash2, v * 0.90f, kFill });
                 raws.push_back ({ t, Kick, v, kFill });
             }
             else
@@ -415,7 +416,7 @@ void generateFill (RawList& raws, double start, double end, float intensity, flo
             {
                 raws.push_back ({ t, Kick, v, kFill });
                 if (near (t, std::round (t)))
-                    raws.push_back ({ t, Crash, v, kFill });
+                    raws.push_back ({ t, (k % 8 == 0) ? Crash : Crash2, v * 0.88f, kFill });
             }
             else
             {
@@ -726,6 +727,9 @@ void generateBar (const BarRequest& r, std::vector<Hit>& out)
                 if (crashOnBeatsOnly && step % 4 != 0)
                     continue;
                 int voice = timeVoiceMain;
+                // In crash-riding grooves, accent bar-1 downbeat on Crash 1 and ride the warmer Crash 2 on the rest
+                if (timeVoiceMain == Crash)
+                    voice = (step == 0 && (r.barInPart % 2 == 0)) ? Crash : Crash2;
                 float vel = 0.0f;
                 switch (c)
                 {
@@ -734,6 +738,7 @@ void generateBar (const BarRequest& r, std::vector<Hit>& out)
                     case 'o': vel = kSoftVel; break;
                     case 'O': vel = 0.85f; voice = (timeVoiceMain == HatClosed ? HatOpen : timeVoiceMain); break;
                     case 'b': vel = 0.85f; voice = (timeVoiceMain == Ride ? RideBell : timeVoiceMain); break;
+                    case 'c': vel = 0.88f; voice = Crash2; break;
                     default: break;
                 }
                 if (vel > 0.0f)
@@ -758,7 +763,11 @@ void generateBar (const BarRequest& r, std::vector<Hit>& out)
                 case TimeMode::HatLift8:     if (eighth) addTime (pos, step == liftStep ? HatOpen : HatClosed, quarter ? kAccentVel : kNormalVel); break;
                 case TimeMode::Ride8:        if (eighth) addTime (pos, Ride, quarter ? kAccentVel : kNormalVel); break;
                 case TimeMode::RideQuarters: if (quarter) addTime (pos, Ride, kAccentVel); break;
-                case TimeMode::CrashQuarters:if (quarter) addTime (pos, Crash, kAccentVel); break;
+                case TimeMode::CrashQuarters:
+                    if (quarter)
+                        addTime (pos, (step == 0 && (r.barInPart % 2 == 0)) ? Crash : Crash2,
+                                 step == 0 ? kAccentVel : kNormalVel);
+                    break;
                 case TimeMode::FloorTom8:    if (eighth) addTime (pos, TomFloor, quarter ? kAccentVel : kNormalVel); break;
                 case TimeMode::Auto:
                 case TimeMode::Count:        break;
@@ -863,19 +872,40 @@ void generateBar (const BarRequest& r, std::vector<Hit>& out)
     else if (r.barInPart > 0 && autoFillInBar (p, r.barInPart - 1))
         previousFill = true;
 
-    bool crash = (r.barInPart == 0 && p.crashOnStart) || (previousFill && p.crashAfterFill);
-    if (! crash && r.barInPart > 0 && r.barInPart % 4 == 0)
-        crash = barRng.chance (d.crashHappy * 0.35f * dynamics);
+    const bool partStartCrash = (r.barInPart == 0 && p.crashOnStart);
+    const bool postFillCrash = (previousFill && p.crashAfterFill);
+    bool phraseCrash = false;
+    if (! partStartCrash && ! postFillCrash && r.barInPart > 0 && r.barInPart % 4 == 0)
+        phraseCrash = barRng.chance (d.crashHappy * 0.35f * dynamics);
+
+    bool crash = partStartCrash || postFillCrash || phraseCrash;
     if (fillStart >= 0.0 && fillStart < 1.0e-6)
         crash = false; // a fill starts right on the downbeat
 
     if (crash)
     {
         removeWhere (raws, [] (const Raw& x) { return x.pos < 1.0e-6 && x.kind == kTime && x.voice != HatPedal; });
-        raws.push_back ({ 0.0, Crash, kAccentVel, kCrash });
+
+        // Use Crash 1 on Part start & first post-fill landing, and bring in Crash 2 (right crash)
+        // on subtle phrase punctuation crashes and big 8-bar turnaround landings (right after floor-tom fills).
+        int crashVoice = Crash;
+        float crashBase = kAccentVel;
+        if (phraseCrash)
+        {
+            crashVoice = ((r.barInPart / 4) % 2 == 1) ? Crash2 : Crash;
+            crashBase = 0.78f; // softer musical phrase punctuation
+        }
+        else if (postFillCrash && ! partStartCrash && r.barInPart >= 8 && ((r.barInPart / 4) % 2 == 0))
+        {
+            crashVoice = Crash2;
+        }
+
+        raws.push_back ({ 0.0, crashVoice, crashBase, kCrash });
         if (! hasHit (raws, 0.0, Kick))
             raws.push_back ({ 0.0, Kick, kAccentVel, kGroove });
     }
+
+    const float humanize = clamp01 (p.humanize);
 
     if (fillStart >= 0.0 && fillEnd > fillStart)
     {
@@ -883,11 +913,22 @@ void generateBar (const BarRequest& r, std::vector<Hit>& out)
         {
             return x.kind != kCrash && x.pos >= fillStart - 1.0e-9 && x.pos < fillEnd - 1.0e-9;
         });
+
+        // Physical hand transition: when humanize is active, occasionally lift the stick off
+        // the hat/ride on the final 16th/8th right before a tom/heavy fill starts.
+        if (humanize > 0.05f && fillStart >= 0.5 && fillIntensity > 0.4f && barRng.chance (0.45f + 0.35f * humanize))
+        {
+            removeWhere (raws, [&] (const Raw& x)
+            {
+                return x.kind == kTime && x.voice != HatPedal
+                    && x.pos >= fillStart - 0.26 && x.pos < fillStart - 1.0e-6;
+            });
+        }
+
         generateFill (raws, fillStart, fillEnd, fillIntensity, p.fillComplexity, d, barRng);
     }
 
     // ---------------------------------------------------------------- finalize
-    const float humanize = clamp01 (p.humanize);
     const double jitterSd = humanize * 0.012 * (1.6 - d.tightness);
     const double swingAmount = d.swing * 0.08 * (0.4 + humanize);
 
@@ -905,21 +946,37 @@ void generateBar (const BarRequest& r, std::vector<Hit>& out)
     // phrasing (kick doubles, hand alternation in fills/rolls) is accurate.
     std::stable_sort (raws.begin(), raws.end(), [] (const Raw& a, const Raw& b) { return a.pos < b.pos; });
 
+    // Shared beat-level micro-pocket across the bar (smooth correlated walk so simultaneous limbs
+    // like Kick + Hat stay locked together like a real studio take instead of randomly flamming).
+    double stepPocket[65] {};
+    if (humanize > 0.0f)
+    {
+        const double pocketStep = humanize * 0.0055 * (1.5 - d.tightness);
+        double cur = hum.gauss() * pocketStep * 0.5;
+        for (int s = 0; s < 65; ++s)
+        {
+            cur = cur * 0.62 + hum.gauss() * pocketStep * 0.65;
+            cur = std::clamp (cur, -0.014, 0.014);
+            stepPocket[s] = cur;
+        }
+    }
+
     // Per-kit-piece human dynamic curves (kick & snare sit on top with authority; hats/cymbals leave headroom)
-    const float kickDyn  = 0.46f + 0.56f * std::pow (dynamics, 0.70f) + 0.06f * push;
-    const float snareDyn = 0.44f + 0.58f * std::pow (dynamics, 0.72f) + 0.06f * push;
-    const float crossDyn = 0.36f + 0.48f * std::pow (dynamics, 0.85f);
-    const float hatDyn   = 0.34f + 0.48f * std::pow (dynamics, 0.85f);
-    const float openDyn  = 0.40f + 0.48f * std::pow (dynamics, 0.85f);
-    const float rideDyn  = 0.36f + 0.46f * std::pow (dynamics, 0.85f);
-    const float bellDyn  = 0.44f + 0.46f * std::pow (dynamics, 0.85f);
-    const float crashTimeDyn = 0.42f + 0.46f * std::pow (dynamics, 0.85f);
-    const float crashHitDyn  = 0.52f + 0.44f * std::pow (dynamics, 0.78f) + 0.03f * push;
+    const float kickDyn      = 0.46f + 0.56f * std::pow (dynamics, 0.70f) + 0.06f * push;
+    const float snareDyn     = 0.44f + 0.58f * std::pow (dynamics, 0.72f) + 0.06f * push;
+    const float crossDyn     = 0.36f + 0.48f * std::pow (dynamics, 0.85f);
+    const float hatDyn       = 0.34f + 0.48f * std::pow (dynamics, 0.85f);
+    const float openDyn      = 0.40f + 0.48f * std::pow (dynamics, 0.85f);
+    const float rideDyn      = 0.36f + 0.46f * std::pow (dynamics, 0.85f);
+    const float bellDyn      = 0.44f + 0.46f * std::pow (dynamics, 0.85f);
+    const float crashTimeDyn = 0.38f + 0.42f * std::pow (dynamics, 0.85f);
+    const float crashHitDyn  = 0.48f + 0.39f * std::pow (dynamics, 0.80f) + 0.03f * push;
     const float tomTimeDyn   = 0.42f + 0.50f * std::pow (dynamics, 0.80f);
     const float fillDyn      = 0.46f + 0.54f * std::pow (dynamics, 0.75f) + 0.05f * push;
 
-    // Subtle phrase-level breathing (bar 1 of a 4-bar phrase lands slightly heavier)
-    const float phraseBoost = (r.barInPart % 4 == 0) ? 0.015f : ((r.barInPart % 4 == 3) ? 0.01f : 0.0f);
+    // Subtle 4-bar phrase energy arc: bar 1 anchored, bar 2 relaxed, bar 3 lifting, bar 4 leaning into turnaround
+    static const float kPhraseArc[4] = { 0.015f, -0.010f, 0.005f, 0.020f };
+    const float phraseBoost = kPhraseArc[r.barInPart & 3];
 
     double lastHandPos = -10.0;
     int handParity = 0; // 0 = strong hand (R), 1 = weak hand (L)
@@ -945,13 +1002,17 @@ void generateBar (const BarRequest& r, std::vector<Hit>& out)
         }
         else if (x.kind == kCrash)
         {
-            v = crashHitDyn * (0.94f + 0.06f * x.base) + phraseBoost;
-            velJitterScale = 0.042f;
+            // Phrase crashes (base ~0.78) sit softer; primary Part-start / post-fill crashes open warmly (~94..114)
+            const float crashScale = x.base >= 0.95f ? 1.0f : 0.84f;
+            v = crashHitDyn * crashScale + phraseBoost * 0.5f;
+            velJitterScale = 0.038f;
         }
         else if (x.kind == kFill)
         {
             const float rel = 0.84f + (x.base - 0.78f) * (0.55f + 0.45f * d.accent);
             v = fillDyn * rel + phraseBoost;
+            if (x.voice == Crash || x.voice == Crash2)
+                v = std::min (v, crashHitDyn * 1.02f);
 
             // Natural R/L alternating hand feel on consecutive fast snare/tom hits
             if (isHandDrum (x.voice))
@@ -1044,13 +1105,28 @@ void generateBar (const BarRequest& r, std::vector<Hit>& out)
             {
                 v = voiceDyn;
             }
+            else if (x.voice == Crash || x.voice == Crash2)
+            {
+                // Realistic crash-riding wash: beat 1 opens, beats 2-4 & 8th upstrokes sit softer so it breathes
+                float wash = 0.82f;
+                if (x.pos < 0.05)
+                    wash = 1.04f;
+                else if (onBeat && near (std::fmod (x.pos, 2.0), 0.0))
+                    wash = 0.90f;
+                else if (! onBeat)
+                    wash = 0.68f;
+                v = voiceDyn * wash + phraseBoost * 0.4f;
+            }
             else
             {
                 const float rel = 0.74f + (x.base - 0.78f) * (0.72f + 0.62f * d.accent);
-                v = voiceDyn * std::max (0.32f, rel);
+                v = voiceDyn * std::max (0.32f, rel) + phraseBoost * 0.5f;
                 // Slight natural wrist lift on hats/ride when landing with the snare backbeat
                 if ((x.voice == HatClosed || x.voice == Ride) && isBackbeat (raws, x.pos))
                     v += 0.025f;
+                // Two-handed 16th hat shading: soften the 16th right before a snare backbeat as the left hand lifts
+                if (x.voice == HatClosed && ! onBeat && isBackbeat (raws, x.pos + 0.25))
+                    v *= 0.88f;
             }
             velJitterScale = 0.052f;
         }
@@ -1062,8 +1138,20 @@ void generateBar (const BarRequest& r, std::vector<Hit>& out)
         double t = x.pos;
         if (x.kind != kGrace)
         {
+            const int stepIdx = std::clamp ((int) std::llround (x.pos * 4.0), 0, 64);
+            const double sharedPocket = stepPocket[stepIdx];
+            const double limbScale = (x.voice == Kick || x.voice == Snare || x.voice == Crash || x.voice == Crash2) ? 0.42 : 0.62;
             const double late = lateFor (d, x.voice) * (x.kind == kFill ? 0.5 : 1.0);
-            t += late + hum.gauss() * jitterSd;
+
+            // Subtle forward rush during building fills (typical live drummer excitement into the downbeat)
+            double fillPush = 0.0;
+            if (x.kind == kFill && fillStart >= 0.0 && fillEnd > fillStart)
+            {
+                const double prog = std::clamp ((x.pos - fillStart) / (fillEnd - fillStart), 0.0, 1.0);
+                fillPush = -humanize * 0.004 * prog;
+            }
+
+            t += sharedPocket + late + fillPush + hum.gauss() * jitterSd * limbScale;
 
             // Swing the "e" and "a" 16ths (not inside fills, which have their own rhythm)
             const double sixteenth = x.pos * 4.0;

@@ -66,6 +66,7 @@ if(RD_BUILD_PLUGIN)
         REQUIRES_FULL_SCREEN FALSE
         IPHONE_SCREEN_ORIENTATIONS UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
         IPAD_SCREEN_ORIENTATIONS UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown
+        ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/Assets/AppIcon.png"
         PLIST_TO_MERGE "${RD_PLIST_TO_MERGE}")
 
     target_sources(RockDrummer PRIVATE

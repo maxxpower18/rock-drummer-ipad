@@ -674,6 +674,68 @@ static void testDeepReviewFixes()
         CHECK (note36OnsAt0 == 1, "simultaneous same-pitch drum hits are deduplicated");
         CHECK (passThroughCh3, "pass-through notes preserve their original MIDI channel");
     }
+
+    // 6. Crash 2 usage + realistic crash-riding wash contour
+    {
+        PartSettings cr;
+        cr.timeMode = TimeMode::CrashQuarters;
+        cr.dynamics = 0.85f;
+        cr.humanize = 0.0f;
+        cr.fillEvery = FillEvery::Off;
+        cr.crashOnStart = false;
+        auto b0 = bar (cr, 0);
+        CHECK (countVoice (b0, Crash) >= 1 && countVoice (b0, Crash2) >= 2,
+               "crash-riding uses Crash 1 on bar-1 accent and Crash 2 for riding wash");
+
+        float beat1Vel = 0.0f, beat2Vel = 0.0f;
+        for (const auto& h : b0)
+        {
+            if (h.beat < 0.05 && (h.voice == Crash || h.voice == Crash2)) beat1Vel = h.velocity;
+            if (std::abs (h.beat - 1.0) < 0.05 && (h.voice == Crash || h.voice == Crash2)) beat2Vel = h.velocity;
+        }
+        CHECK (beat1Vel > beat2Vel + 0.08f, "crash riding accents beat 1 over beats 2-4");
+        CHECK (beat2Vel < 0.82f, "crash riding wash stays smooth and non-piercing");
+
+        // Big 8-bar turnaround post-fill crash lands on Crash 2
+        PartSettings pf;
+        pf.fillEvery = FillEvery::Bars4;
+        pf.crashAfterFill = true;
+        pf.humanize = 0.0f;
+        auto b8 = bar (pf, 8);
+        CHECK (countVoice (b8, Crash2, 0, 0.05) == 1, "bar-8 post-fill turnaround lands on Crash 2");
+    }
+
+    // 7. Correlated pocket humanization: Kick + Hat on beat 3 stay tightly coupled even at high humanize
+    {
+        PartSettings p;
+        p.style = 0; p.drummer = 0; p.pattern = 0; // Mason (kickLate=0, hatLate=0)
+        p.humanize = 0.8f;
+        p.fillEvery = FillEvery::Off;
+        p.crashOnStart = false;
+        double maxSpread = 0.0;
+        for (int b = 1; b < 12; ++b)
+        {
+            auto hits = bar (p, b);
+            double kickT = -1.0, hatT = -1.0;
+            for (const auto& h : hits)
+            {
+                if (std::abs (h.beat - 2.0) < 0.08)
+                {
+                    if (h.voice == Kick) kickT = h.beat;
+                    if (h.voice == HatClosed) hatT = h.beat;
+                }
+            }
+            if (kickT >= 0.0 && hatT >= 0.0)
+                maxSpread = std::max (maxSpread, std::abs (kickT - hatT));
+        }
+        CHECK (maxSpread < 0.025, "coupled pocket prevents sloppy kick/hat flamming");
+    }
+
+    // 8. Every drummer has expanded unique signature patterns (>= 8 signature patterns each)
+    for (const auto& s : library())
+        for (const auto& d : s.drummers)
+            CHECK ((int) d.patterns.size() - s.sharedPatternCount >= 8,
+                   s.name + " / " + d.name + ": expected at least 8 signature patterns");
 }
 
 int main (int argc, char** argv)

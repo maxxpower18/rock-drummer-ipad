@@ -961,21 +961,21 @@ void generateBar (const BarRequest& r, std::vector<Hit>& out)
         }
     }
 
-    // Per-kit-piece human dynamic curves (kick & snare sit on top with authority; hats/cymbals leave headroom)
-    const float kickDyn      = 0.46f + 0.56f * std::pow (dynamics, 0.70f) + 0.06f * push;
-    const float snareDyn     = 0.44f + 0.58f * std::pow (dynamics, 0.72f) + 0.06f * push;
-    const float crossDyn     = 0.36f + 0.48f * std::pow (dynamics, 0.85f);
-    const float hatDyn       = 0.34f + 0.48f * std::pow (dynamics, 0.85f);
-    const float openDyn      = 0.40f + 0.48f * std::pow (dynamics, 0.85f);
-    const float rideDyn      = 0.36f + 0.46f * std::pow (dynamics, 0.85f);
-    const float bellDyn      = 0.44f + 0.46f * std::pow (dynamics, 0.85f);
+    // Per-kit-piece human dynamic curves (kick & snare sit firmly on top; open hats stay controlled so they never wash out the chorus)
+    const float kickDyn      = 0.50f + 0.52f * std::pow (dynamics, 0.70f) + 0.05f * push;
+    const float snareDyn     = 0.52f + 0.50f * std::pow (dynamics, 0.72f) + 0.05f * push;
+    const float crossDyn     = 0.38f + 0.46f * std::pow (dynamics, 0.85f);
+    const float hatDyn       = 0.30f + 0.42f * std::pow (dynamics, 0.85f);
+    const float openDyn      = 0.28f + 0.34f * std::pow (dynamics, 0.85f);
+    const float rideDyn      = 0.34f + 0.44f * std::pow (dynamics, 0.85f);
+    const float bellDyn      = 0.42f + 0.44f * std::pow (dynamics, 0.85f);
     const float crashTimeDyn = 0.38f + 0.42f * std::pow (dynamics, 0.85f);
     const float crashHitDyn  = 0.48f + 0.39f * std::pow (dynamics, 0.80f) + 0.03f * push;
     const float tomTimeDyn   = 0.42f + 0.50f * std::pow (dynamics, 0.80f);
-    const float fillDyn      = 0.46f + 0.54f * std::pow (dynamics, 0.75f) + 0.05f * push;
+    const float fillDyn      = 0.48f + 0.52f * std::pow (dynamics, 0.75f) + 0.05f * push;
 
-    // Subtle 4-bar phrase energy arc: bar 1 anchored, bar 2 relaxed, bar 3 lifting, bar 4 leaning into turnaround
-    static const float kPhraseArc[4] = { 0.015f, -0.010f, 0.005f, 0.020f };
+    // Subtle 4-bar phrase energy arc (kept gentle so snare never drops across a velocity sample layer)
+    static const float kPhraseArc[4] = { 0.010f, -0.005f, 0.004f, 0.012f };
     const float phraseBoost = kPhraseArc[r.barInPart & 3];
 
     double lastHandPos = -10.0;
@@ -1053,17 +1053,17 @@ void generateBar (const BarRequest& r, std::vector<Hit>& out)
                 else if (followsKick)
                     v *= 0.91f; // slight rebound drop on trailing double
             }
-            velJitterScale = 0.036f; // pro drummers have consistent kick weight
+            velJitterScale = 0.022f; // rock-solid studio kick consistency
         }
         else if (x.kind == kGroove && x.voice == Snare)
         {
             const bool accentHit = x.base >= 0.95f;
-            const float rel = accentHit ? 1.0f : (0.87f + 0.07f * push);
-            v = snareDyn * rel + phraseBoost;
+            const float rel = accentHit ? 1.0f : (0.89f + 0.06f * push);
+            v = snareDyn * rel + phraseBoost * 0.5f;
 
-            // Subtle human backbeat lean: beat 4 pushes slightly harder into the next bar
+            // Subtle human backbeat lean on beat 4 without dropping beat 2 into a softer sample layer
             if (accentHit && near (x.pos, 3.0))
-                v += 0.022f;
+                v += 0.008f;
 
             // Rapid snare blasts/pickups get subtle R/L hand variation
             if (! accentHit)
@@ -1073,9 +1073,10 @@ void generateBar (const BarRequest& r, std::vector<Hit>& out)
                 else
                     handParity = 0;
                 lastHandPos = x.pos;
-                v += (handParity == 0) ? 0.018f : -0.032f;
+                v += (handParity == 0) ? 0.014f : -0.024f;
             }
-            velJitterScale = 0.036f; // tight, cracking rock backbeat
+            // Tight studio backbeat consistency (~+-2..3 MIDI velocity) so every snare cracks in the same zone
+            velJitterScale = accentHit ? 0.016f : 0.026f;
         }
         else if (x.kind == kGroove && x.voice == CrossStick)
         {
@@ -1121,14 +1122,18 @@ void generateBar (const BarRequest& r, std::vector<Hit>& out)
             {
                 const float rel = 0.74f + (x.base - 0.78f) * (0.72f + 0.62f * d.accent);
                 v = voiceDyn * std::max (0.32f, rel) + phraseBoost * 0.5f;
+                // A single momentary open-hat lift on a closed-hat groove gets a touch more presence
+                // than continuous chorus open-hat wash so lifts still read clearly.
+                if (x.voice == HatOpen && timeVoiceMain == HatClosed)
+                    v *= 1.12f;
                 // Slight natural wrist lift on hats/ride when landing with the snare backbeat
                 if ((x.voice == HatClosed || x.voice == Ride) && isBackbeat (raws, x.pos))
-                    v += 0.025f;
+                    v += 0.020f;
                 // Two-handed 16th hat shading: soften the 16th right before a snare backbeat as the left hand lifts
                 if (x.voice == HatClosed && ! onBeat && isBackbeat (raws, x.pos + 0.25))
                     v *= 0.88f;
             }
-            velJitterScale = 0.052f;
+            velJitterScale = (x.voice == HatOpen) ? 0.035f : 0.045f;
         }
 
         v = softCeiling (v);

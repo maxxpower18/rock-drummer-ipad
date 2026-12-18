@@ -357,6 +357,39 @@ static void testHumanDynamics()
     for (const auto& h : slamBar)
         if (h.voice == Snare && ! (std::abs (h.beat - 1.0) < 0.05 || std::abs (h.beat - 3.0) < 0.05))
             CHECK (h.velocity < 0.42f, "snare ghost notes stay quiet");
+
+    // Backbeat snare velocity stays consistent across bars (never drops into weak velocity layers)
+    {
+        PartSettings sc;
+        sc.dynamics = 0.65f;
+        sc.humanize = 0.6f;
+        sc.fillEvery = FillEvery::Off;
+        sc.crashOnStart = false;
+        float lo = 1.0f, hi = 0.0f;
+        for (int b = 0; b < 8; ++b)
+            for (const auto& h : bar (sc, b))
+                if (h.voice == Snare && (std::abs (h.beat - 1.0) < 0.08 || std::abs (h.beat - 3.0) < 0.08))
+                {
+                    lo = std::min (lo, h.velocity);
+                    hi = std::max (hi, h.velocity);
+                }
+        CHECK (hi - lo <= 0.08f, "backbeat snare velocity stays tightly consistent across bars");
+    }
+
+    // Chorus open hi-hats stay controlled well underneath the snare backbeat
+    {
+        PartSettings ch;
+        ch.dynamics = 0.85f;
+        ch.timeMode = TimeMode::HatOpen8;
+        ch.humanize = 0.0f;
+        ch.fillEvery = FillEvery::Off;
+        ch.crashOnStart = false;
+        auto cb = bar (ch, 1);
+        const float chSnare = avgVoice (cb, Snare, 0.5f);
+        const float chOpenHat = avgVoice (cb, HatOpen);
+        CHECK (chOpenHat <= 0.62f, "chorus open hi-hats stay controlled");
+        CHECK (chSnare - chOpenHat >= 0.30f, "chorus snare sits well above open hi-hats");
+    }
 }
 
 static void testFillsAndCrashes()
